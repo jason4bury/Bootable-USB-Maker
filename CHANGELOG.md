@@ -11,6 +11,7 @@ First release.
 
 ### Added
 - Disc-image list: every `.iso` in the chosen folder and the folders inside it, with size and what it is, a search box with Clear, and Browse for any `.iso`.
+- Remove from list (right-click, the button under the list, or Delete): takes a disc image off the list without touching the file. Remembered in settings; Settings shows them and puts them back, and Browse to one puts it back too.
 - Opens each picked image read only to tell a Windows installer, a UEFI-bootable image, a BIOS-only image and a hybrid image apart.
 - USB stick list: only removable or external USB drives that aren't the Windows, boot or page-file disk, 256 GB or smaller unless Settings allows bigger. A grey line says how many drives were left out and why. Updates by itself when a stick goes in or out.
 - Type the stick's drive letter to confirm; the elevated part checks the stick again before wiping.
@@ -20,4 +21,4 @@ First release.
 - Raw disk image (dd mode) for hybrid images.
 - Check the stick afterwards against the image.
 - Progress with the current file, Cancel, Eject, and a daily log in `%APPDATA%\Bootable USB Maker\logs`.
-- Settings (disc-image folder, bigger USB drives, look), Help, About, Light/Dark/Windows look, keys (Ctrl+M, F5, Ctrl+F, F1).
+- Settings (disc-image folder, disc images taken off the list, bigger USB drives, look), Help, About, Light/Dark/Windows look, keys (Ctrl+M, F5, Ctrl+F, Delete, F1).

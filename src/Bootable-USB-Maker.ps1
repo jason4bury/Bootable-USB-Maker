@@ -834,6 +834,7 @@ function Get-AppSetting {
         BypassChecks = 'False'
         LocalAccount = 'False'
         Check        = 'False'
+        Removed      = ''         # disc images taken off the list (full paths, | between them); the files are never touched
     }
     if (Test-Path -LiteralPath $script:SettingsPath) {
         try {
@@ -842,6 +843,19 @@ function Get-AppSetting {
         } catch { Write-AppLog "settings.json couldn't be read: $($_.Exception.Message)" }
     }
     return $s
+}
+
+function Get-RemovedIso {
+    <# The full paths of the disc images taken off the list. #>
+    return @([string]$script:Settings.Removed -split '\|' | Where-Object { $_ })
+}
+
+function Set-RemovedIso([string[]]$Paths) {
+    <# Saves the taken-off list (each path once, case ignored). #>
+    $seen = @{}; $keep = @()
+    foreach ($p in $Paths) { if ($p -and -not $seen.ContainsKey($p.ToLowerInvariant())) { $seen[$p.ToLowerInvariant()] = 1; $keep += $p } }
+    $script:Settings.Removed = $keep -join '|'
+    Save-AppSetting
 }
 
 function Save-AppSetting {
@@ -1104,6 +1118,42 @@ $script:Styles = @'
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style TargetType="ListBox">
+      <Setter Property="Background" Value="{Field}"/><Setter Property="Foreground" Value="{Ink}"/><Setter Property="BorderBrush" Value="{Line}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+    </Style>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="{Ink}"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border x:Name="B" Background="Transparent" Padding="8,5" Margin="3,1" CornerRadius="5">
+          <ContentPresenter/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{Hover}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{Select}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ContextMenu">
+      <Setter Property="Foreground" Value="{Ink}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+        <Border Background="{Card}" BorderBrush="{Line}" BorderThickness="1" CornerRadius="6" Padding="4">
+          <StackPanel IsItemsHost="True"/>
+        </Border>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="MenuItem">
+      <Setter Property="Foreground" Value="{Ink}"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+        <Border x:Name="B" Background="Transparent" CornerRadius="4" Padding="12,7,16,7">
+          <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{Hover}"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{Soft}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="GridViewColumnHeader">
       <Setter Property="Foreground" Value="{Soft}"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GridViewColumnHeader">
@@ -1290,6 +1340,7 @@ Bootable USB Maker turns a disc image (an .iso file) into a USB stick a PC can s
 
 1  DISC IMAGE
 The list shows every .iso file in your disc-image folder and the folders inside it, with its size. Choose the folder in Settings (the first time, the list offers a Choose folder button). Type in the search box to find one, or press Browse to pick an .iso from anywhere else.
+To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start. Settings shows the ones taken off and puts them back (Browse to one puts it back too).
 When you pick one, the app opens it read only for a moment to see what it is:
 Windows installer: has sources\install.wim (or .esd). Starts UEFI PCs, and older BIOS PCs too with the MBR choice.
 Starts UEFI PCs: has an EFI\BOOT folder, like nearly all Linux images. Copying its files makes a stick that starts UEFI PCs.
@@ -1317,10 +1368,11 @@ KEYS
 Ctrl+M   make the stick
 F5       look for disc images and USB sticks again
 Ctrl+F   search the disc images
+Delete   take the picked disc image off the list (the file stays)
 F1       this help
 
 WHERE YOUR SETTINGS ARE KEPT
-On this PC in %APPDATA%\Bootable USB Maker: settings.json (your disc-image folder and choices) and a logs folder with a log for each day, which says what was wiped and written. About shows the full path. Nothing is sent anywhere.
+On this PC in %APPDATA%\Bootable USB Maker: settings.json (your disc-image folder, choices and the disc images taken off the list) and a logs folder with a log for each day, which says what was wiped and written. About shows the full path. Nothing is sent anywhere.
 '@
 
 function Show-Help {
@@ -1374,6 +1426,13 @@ STYLES
       <Button x:Name="SBrowse" DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0"/>
       <TextBox x:Name="SFolder" Style="{StaticResource ClearBox}" Tag="No folder chosen"/>
     </DockPanel>
+    <TextBlock Text="TAKEN OFF THE LIST" Style="{StaticResource Section}" Margin="0,22,0,6"/>
+    <TextBlock x:Name="SRemovedText" Style="{StaticResource Note}" Margin="0,0,0,8"/>
+    <ListBox x:Name="SRemovedList" Height="120" SelectionMode="Extended"/>
+    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+      <Button x:Name="SRestore" Content="Put back on the list"/>
+      <Button x:Name="SRestoreAll" Content="Put them all back"/>
+    </StackPanel>
     <TextBlock Text="USB DRIVES" Style="{StaticResource Section}" Margin="0,22,0,6"/>
     <CheckBox x:Name="SAllowBig" Content="List USB drives bigger than 256 GB too (for example a USB hard drive)"/>
     <TextBlock Text="Leave this off unless you mean to wipe a big USB drive: it keeps backup drives out of the list. Drives inside the PC are never listed." Style="{StaticResource Note}" Margin="28,4,0,0"/>
@@ -1405,6 +1464,16 @@ function Select-IsoFolder {
     return ''
 }
 
+function Update-RemovedPanel($win) {
+    <# The Settings part for disc images taken off the list. #>
+    $n = $script:SettingsRemoved.Count
+    $win.FindName('SRemovedText').Text = if ($n) { "$n disc image$(if ($n -ne 1) { 's are' } else { ' is' }) taken off the list. $(if ($n -ne 1) { 'Their files haven''t' } else { 'Its file hasn''t' }) been touched. Pick one and press Put back on the list, then Save." }
+                                          else { 'Nothing is taken off the list. To take a disc image off it, right-click it in the list (or pick it and press Delete). The file stays where it is.' }
+    $win.FindName('SRemovedList').Visibility = if ($n) { 'Visible' } else { 'Collapsed' }
+    $win.FindName('SRestore').IsEnabled = [bool]$win.FindName('SRemovedList').SelectedItems.Count
+    $win.FindName('SRestoreAll').IsEnabled = [bool]$n
+}
+
 function Show-Settings {
     $w = New-XamlWindow $script:SettingsXaml $script:Window
     $w.Title = "$script:AppName Settings"
@@ -1415,6 +1484,22 @@ function Show-Settings {
             $win = [Windows.Window]::GetWindow($this)
             $p = Select-IsoFolder $win.FindName('SFolder').Text $win
             if ($p) { $win.FindName('SFolder').Text = $p }
+        })
+    # Disc images taken off the list: put back here (kept on Save, like everything else in Settings).
+    $script:SettingsRemoved = New-Object Collections.ObjectModel.ObservableCollection[string]
+    foreach ($p in Get-RemovedIso) { $script:SettingsRemoved.Add($p) }
+    $w.FindName('SRemovedList').ItemsSource = $script:SettingsRemoved
+    Update-RemovedPanel $w
+    $w.FindName('SRemovedList').Add_SelectionChanged({ $win = [Windows.Window]::GetWindow($this); Update-RemovedPanel $win })
+    $w.FindName('SRestore').Add_Click({
+            $win = [Windows.Window]::GetWindow($this)
+            foreach ($p in @($win.FindName('SRemovedList').SelectedItems)) { [void]$script:SettingsRemoved.Remove($p) }
+            Update-RemovedPanel $win
+        })
+    $w.FindName('SRestoreAll').Add_Click({
+            $win = [Windows.Window]::GetWindow($this)
+            $script:SettingsRemoved.Clear()
+            Update-RemovedPanel $win
         })
     $w.FindName('SLogs').Add_Click({ Start-Process explorer.exe "`"$script:LogDir`"" })
     $w.FindName('SCancel').Add_Click({ [Windows.Window]::GetWindow($this).Close() })
@@ -1429,9 +1514,11 @@ function Show-Settings {
             $script:Settings.IsoFolder = $folder
             $script:Settings.AllowBig = [string][bool]$win.FindName('SAllowBig').IsChecked
             $script:Settings.Look = $look
-            Save-AppSetting
+            $removedNow = @($script:SettingsRemoved)
+            $removedChanged = ($removedNow -join '|') -ne $script:Settings.Removed
+            Set-RemovedIso $removedNow
             $win.Close()
-            if ($folderChanged) { Update-IsoList }
+            if ($folderChanged -or $removedChanged) { Update-IsoList }
             if ($bigChanged) { Update-UsbList }
             if ($lookChanged) { Set-Status 'The new look is used the next time the app starts.' 'Soft' } else { Set-Status 'Settings saved.' }
         })
@@ -1591,12 +1678,22 @@ STYLES
           <TextBlock DockPanel.Dock="Top" x:Name="TxtFolder" Style="{StaticResource Note}" Margin="0,8,0,8" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
           <Border DockPanel.Dock="Bottom" x:Name="IsoInfoPanel" Background="{Band}" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
             <StackPanel>
-              <TextBlock x:Name="TxtIsoHead" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <DockPanel>
+                <Button x:Name="BtnRemoveIso" DockPanel.Dock="Right" Content="Remove from list" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Top" Visibility="Collapsed"
+                        ToolTip="Takes this disc image off the list. The file isn't deleted or moved; Settings can put it back. (Delete key)"/>
+                <TextBlock x:Name="TxtIsoHead" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              </DockPanel>
               <TextBlock x:Name="TxtIsoInfo" Style="{StaticResource Note}" Margin="0,4,0,0"/>
             </StackPanel>
           </Border>
           <Grid>
             <ListView x:Name="LstIso" SelectionMode="Single">
+              <ListView.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Tag="Remove" Header="Remove from list (the file stays where it is)"/>
+                  <MenuItem Tag="Show" Header="Show the file in its folder"/>
+                </ContextMenu>
+              </ListView.ContextMenu>
               <ListView.View>
                 <GridView>
                   <GridViewColumn Header="Name" Width="380">
@@ -1778,6 +1875,7 @@ function Update-Ready {
         $s = Get-Selected
         $busy = [bool]$script:Worker
         # Part 1: what the picked image is.
+        $ui.BtnRemoveIso.Visibility = if ($s.Row -and -not $busy) { 'Visible' } else { 'Collapsed' }
         if (-not $s.Row) {
             $ui.TxtIsoHead.Text = 'No disc image chosen'
             Set-Note $ui.TxtIsoInfo 'Pick one from the list, or press Browse to choose an .iso from anywhere.'
@@ -1851,6 +1949,7 @@ function Update-Counts {
     $shown = $ui.LstIso.Items.Count
     $parts = @()
     $parts += if ($shown -ne $n) { "$shown of $n disc images" } else { "$n disc image$(if ($n -ne 1) { 's' })" }
+    if ($script:RemovedHere) { $parts += "$script:RemovedHere taken off the list" }
     $k = @($script:Sticks).Count
     $parts += "$k USB stick$(if ($k -ne 1) { 's' })"
     if ($script:HiddenCount) { $parts += "$script:HiddenCount other drive$(if ($script:HiddenCount -ne 1) { 's' }) hidden" }
@@ -1897,7 +1996,10 @@ function Update-IsoList {
     $folder = $script:Settings.IsoFolder
     $rows = @(Get-IsoFiles $folder)
     if ($script:PickedRow -and -not ($rows | Where-Object { $_.Path -eq $script:PickedRow.Path })) { $rows = @($script:PickedRow) + $rows }
-    $script:IsoRows = $rows
+    # Disc images taken off the list stay off it (only the list entry: the file is never touched).
+    $gone = @{}; foreach ($p in Get-RemovedIso) { $gone[$p.ToLowerInvariant()] = 1 }
+    $script:RemovedHere = @($rows | Where-Object { $gone.ContainsKey($_.Path.ToLowerInvariant()) }).Count
+    $script:IsoRows = @($rows | Where-Object { -not $gone.ContainsKey($_.Path.ToLowerInvariant()) })
     $ui.TxtFolder.Text = if ($env:BUM_FAKE_ISOS) { 'From X:\Disc images and the folders inside it' }
                          elseif ($folder) { "From $folder and the folders inside it" } else { 'No disc-image folder chosen yet' }
     $ui.TxtFolder.ToolTip = $folder
@@ -1916,9 +2018,36 @@ function Invoke-BrowseIso {
     Select-IsoPath $dlg.FileName
 }
 
-function Select-IsoPath([string]$Path) {
-    <# Picks an .iso by path, adding it to the top of the list if it isn't in the folder. #>
+function Remove-IsoFromList {
+    <# Takes the chosen disc image off the list and remembers that in Settings. Only the list entry goes: the file is never deleted or moved. #>
     $ui = $script:UI
+    $row = Get-SelectedIso
+    if (-not $row -or $script:Worker) { return }
+    $at = $ui.LstIso.SelectedIndex
+    Set-RemovedIso (@(Get-RemovedIso) + $row.Path)
+    if ($script:PickedRow -and $script:PickedRow.Path -eq $row.Path) { $script:PickedRow = $null }
+    $script:IsoRows = @($script:IsoRows | Where-Object { $_.Path -ne $row.Path })
+    $script:RemovedHere = [int]$script:RemovedHere + 1
+    if ($script:Settings.LastIso -eq $row.Path) { $script:Settings.LastIso = ''; Save-AppSetting }
+    Write-AppLog "Taken off the list (file left alone): $($row.Path)"
+    $ui.LstIso.SelectedItem = $null
+    Update-IsoFilter
+    if ($ui.LstIso.Items.Count) { $ui.LstIso.SelectedIndex = [Math]::Min([Math]::Max(0, $at), $ui.LstIso.Items.Count - 1); [void]$ui.LstIso.Focus() }
+    Update-Ready
+    Set-Status "$($row.Name) is off the list. The file is still where it was; Settings can put it back."
+}
+
+function Restore-IsoToList([string[]]$Paths) {
+    <# Puts disc images back on the list (no paths: all of them). #>
+    $keep = if ($Paths) { $back = @{}; foreach ($p in $Paths) { $back[$p.ToLowerInvariant()] = 1 }; @(Get-RemovedIso | Where-Object { -not $back.ContainsKey($_.ToLowerInvariant()) }) } else { @() }
+    Set-RemovedIso $keep
+    Update-IsoList
+}
+
+function Select-IsoPath([string]$Path) {
+    <# Picks an .iso by path, adding it to the top of the list if it isn't in the folder. Picking one that was taken off the list puts it back. #>
+    $ui = $script:UI
+    if (@(Get-RemovedIso | Where-Object { $_ -eq $Path }).Count) { Restore-IsoToList @($Path) }
     $row = @($script:IsoRows | Where-Object { $_.Path -eq $Path })[0]
     if (-not $row) {
         $fi = New-Object IO.FileInfo $Path
@@ -2110,9 +2239,9 @@ try {
     foreach ($n in 'Logo', 'BtnSettings', 'BtnHelp', 'BtnAbout', 'TxtKeys', 'TxtCounts', 'TxtStatus', 'BtnBrowse', 'TxtSearch', 'TxtFolder', 'IsoInfoPanel', 'TxtIsoHead', 'TxtIsoInfo',
         'LstIso', 'EmptyPanel', 'TxtEmpty', 'BtnChooseFolder', 'BtnRefresh', 'CmbUsb', 'TxtUsbInfo', 'TxtHidden', 'FilesOptions', 'CmbScheme', 'CmbFs', 'TxtLabel', 'TxtWinHead',
         'ChkBypass', 'ChkLocal', 'ChkRaw', 'ChkCheck', 'TxtOptNote', 'ReadyList', 'BtnMake', 'WorkPanel', 'WorkBar', 'TxtWork', 'TxtWorkNote', 'BtnCancel', 'DonePanel',
-        'TxtDoneHead', 'TxtDone', 'BtnEject') { $ui[$n] = $window.FindName($n) }
+        'TxtDoneHead', 'TxtDone', 'BtnEject', 'BtnRemoveIso') { $ui[$n] = $window.FindName($n) }
     $script:UI = $ui
-    $script:Worker = $null; $script:Probe = $null; $script:IsoRows = @(); $script:Sticks = @(); $script:HiddenCount = 0; $script:PickedRow = $null
+    $script:Worker = $null; $script:Probe = $null; $script:IsoRows = @(); $script:Sticks = @(); $script:HiddenCount = 0; $script:PickedRow = $null; $script:RemovedHere = 0
     $script:StatusTimer = New-Object Windows.Threading.DispatcherTimer
     $script:StatusTimer.Interval = [TimeSpan]::FromSeconds(10)
     $script:StatusTimer.Add_Tick({ $script:StatusTimer.Stop(); $script:UI.TxtStatus.Text = '' })
@@ -2155,6 +2284,30 @@ try {
     $ui.BtnChooseFolder.Add_Click({ Invoke-Safely { $p = Select-IsoFolder $script:Settings.IsoFolder; if ($p) { $script:Settings.IsoFolder = $p; Save-AppSetting; Update-IsoList; Set-Status "Disc images from $p." } } })
     $ui.TxtSearch.Add_TextChanged({ Update-IsoFilter })
     $ui.LstIso.Add_SelectionChanged({ Invoke-Safely { Invoke-IsoPicked } })
+    $ui.BtnRemoveIso.Add_Click({ Invoke-Safely { Remove-IsoFromList } })
+    $ui.LstIso.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Delete') { $e.Handled = $true; Invoke-Safely { Remove-IsoFromList } } })
+    # Right-click: select the row under the mouse first, then the menu acts on it.
+    $ui.LstIso.Add_PreviewMouseRightButtonDown({
+            param($s, $e)
+            $d = $e.OriginalSource -as [Windows.DependencyObject]
+            while ($d -and -not ($d -is [Windows.Controls.ListViewItem])) {
+                $d = if ($d -is [Windows.Media.Visual]) { [Windows.Media.VisualTreeHelper]::GetParent($d) } else { [Windows.LogicalTreeHelper]::GetParent($d) }
+            }
+            if ($d) { $d.IsSelected = $true; [void]$d.Focus() }
+        })
+    $ui.LstIso.ContextMenu.Add_Opened({
+            $has = [bool](Get-SelectedIso) -and -not $script:Worker
+            foreach ($m in $this.Items) { $m.IsEnabled = $has }
+        })
+    foreach ($m in $ui.LstIso.ContextMenu.Items) {
+        $m.Add_Click({
+                $row = Get-SelectedIso
+                if (-not $row) { return }
+                if ($this.Tag -eq 'Remove') { Invoke-Safely { Remove-IsoFromList } }
+                elseif (Test-Path -LiteralPath $row.Path) { Start-Process explorer.exe "/select,`"$($row.Path)`"" }
+                else { Set-Status "$($row.Name) isn't there any more." 'Warn' }
+            })
+    }
     $ui.LstIso.Add_MouseDoubleClick({ if ((Get-Selected).IsoOk -and (Get-Selected).StickOk) { Invoke-Safely { Start-MakeUsb } } })
     $ui.CmbUsb.Add_SelectionChanged({ Update-Ready })
     $ui.BtnRefresh.Add_Click({ Invoke-Safely { Update-UsbList; Set-Status 'Looked for USB sticks again.' 'Soft' } })

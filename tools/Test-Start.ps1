@@ -47,7 +47,7 @@ function script:Show-TestDialog([scriptblock]$Open, [string]$Shot, [scriptblock]
                 if ($script:TestDlg.While) { & $script:TestDlg.While $w }
                 if ($script:TestDlg.Shot) { Save-TestShot $script:TestDlg.Shot $w.Content }
                 Test-Check "Window opens: $($w.Title)" $true
-                $w.Close()
+                if ($w.IsVisible) { $w.Close() }
             } catch { Test-Check "Window: $($script:TestDlg.Shot)" $false $_.Exception.Message; try { @($script:Window.OwnedWindows)[-1].Close() } catch { Write-Verbose 'none' } }
         })
     $dt.Start()
@@ -249,6 +249,68 @@ $t.Add_Tick({
                 18 { Show-TestDialog { Show-Help } 'test-help.png' $null }
                 21 { Show-TestDialog { Show-About $script:Window } 'test-about.png' { param($w) Test-Check 'About: version and repo' ($w.FindName('AboutVersion').Text -eq "Version $script:AppVersion" -and $w.FindName('AboutRepoText').Text -like '*Bootable-USB-Maker') } }
                 24 {
+                    # Take a disc image off the list: only the entry goes, never the file.
+                    $script:TestBiosPath = @($script:IsoRows | Where-Object Name -EQ 'Test BIOS only.iso')[0].Path
+                    $script:TestHybridPath = @($script:IsoRows | Where-Object Name -EQ 'Test Hybrid.iso')[0].Path
+                    $ui.TxtSearch.Clear()
+                    [void](Select-TestIso 'Test BIOS only.iso')
+                    Test-Check 'Remove from list button shows for a picked image' ($ui.BtnRemoveIso.Visibility -eq 'Visible')
+                    Test-Check 'Right-click menu has Remove from list' (@($ui.LstIso.ContextMenu.Items | Where-Object { $_.Tag -eq 'Remove' }).Count -eq 1)
+                    $ui.BtnRemoveIso.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                    Test-Check 'Remove: gone from the list' (@($script:IsoRows).Count -eq 3 -and -not (@($ui.LstIso.Items) | Where-Object { $_.Path -eq $script:TestBiosPath })) "$(@($script:IsoRows).Count)"
+                    Test-Check 'Remove: the file is still there' (Test-Path -LiteralPath $script:TestBiosPath)
+                    Test-Check 'Remove: remembered in settings.json' ((Get-Content -LiteralPath $script:SettingsPath -Raw) -like '*Test BIOS only.iso*')
+                    Test-Check 'Remove: counts say so' ($ui.TxtCounts.Text -like '3 disc images  ·  1 taken off the list*') $ui.TxtCounts.Text
+                    Test-Check 'Remove: the next image is picked' ($null -ne (Get-SelectedIso) -and (Get-SelectedIso).Path -ne $script:TestBiosPath)
+                    # The Delete key on the list does the same.
+                    [void](Select-TestIso 'Test Hybrid.iso'); [void]$ui.LstIso.Focus()
+                    $src = [Windows.PresentationSource]::FromVisual($ui.LstIso)
+                    $ka = New-Object Windows.Input.KeyEventArgs ([Windows.Input.Keyboard]::PrimaryDevice), $src, 0, ([Windows.Input.Key]::Delete)
+                    $ka.RoutedEvent = [Windows.UIElement]::KeyDownEvent
+                    $ui.LstIso.RaiseEvent($ka)
+                    Test-Check 'Delete key takes it off the list' (@($script:IsoRows).Count -eq 2 -and (Test-Path -LiteralPath $script:TestHybridPath)) "$(@($script:IsoRows).Count)"
+                    # F5 and the next start keep them off.
+                    Update-IsoList
+                    Test-Check 'Still off after F5' (@($script:IsoRows).Count -eq 2 -and $ui.TxtCounts.Text -like '*2 taken off the list*') $ui.TxtCounts.Text
+                    $again = Get-AppSetting
+                    Test-Check 'Still off after a restart (settings read again)' (@($again.Removed -split '\|').Count -eq 2) $again.Removed
+                    $ui.TxtSearch.Text = 'hybrid'
+                    Test-Check 'Search does not bring it back' ($ui.LstIso.Items.Count -eq 0) "$($ui.LstIso.Items.Count)"
+                    $ui.TxtSearch.Clear()
+                }
+                26 {
+                    # Settings lists them and puts one back on Save.
+                    Show-TestDialog { Show-Settings } 'test-settings-removed.png' {
+                        param($w)
+                        $lst = $w.FindName('SRemovedList')
+                        Test-Check 'Settings lists the ones taken off' ($lst.Items.Count -eq 2 -and $w.FindName('SRemovedText').Text -like '2 disc images are taken off*') $w.FindName('SRemovedText').Text
+                        Test-Check 'Put back is off until one is picked' (-not $w.FindName('SRestore').IsEnabled -and $w.FindName('SRestoreAll').IsEnabled)
+                        $lst.SelectedItem = $script:TestBiosPath
+                        Test-Check 'Put back is on once one is picked' ($w.FindName('SRestore').IsEnabled) "sel $($lst.SelectedItems.Count) [$script:TestBiosPath] [$($lst.Items[0])]"
+                        $w.FindName('SRestore').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                        Test-Check 'Put back takes it off the Settings list' ($lst.Items.Count -eq 1)
+                        Save-TestShot 'test-settings-removed.png' $w.Content
+                        $script:TestDlg.Shot = $null
+                        $w.FindName('SSave').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                    }
+                }
+                28 {
+                    Test-Check 'Save puts it back on the list' (@($script:IsoRows).Count -eq 3 -and (@($script:IsoRows) | Where-Object { $_.Path -eq $script:TestBiosPath }) -and $script:Settings.Removed -eq $script:TestHybridPath) $script:Settings.Removed
+                    # Browsing to one that was taken off puts it back too.
+                    Select-IsoPath $script:TestHybridPath
+                    Test-Check 'Browse to it puts it back' (@($script:IsoRows).Count -eq 4 -and -not $script:Settings.Removed -and (Get-SelectedIso).Path -eq $script:TestHybridPath -and $ui.TxtCounts.Text -notlike '*taken off*') "$(@($script:IsoRows).Count) [$($script:Settings.Removed)]"
+                    # A disc image picked with Browse from outside the folder can be taken off as well.
+                    $script:TestOutside = Join-Path (Split-Path $script:Settings.IsoFolder) 'Outside test.iso'
+                    Copy-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Test Linux.iso') -Destination $script:TestOutside -Force
+                    Select-IsoPath $script:TestOutside
+                    Test-Check 'Browse-picked image is on the list' ((Get-SelectedIso).Folder -eq '(picked)')
+                    Remove-IsoFromList
+                    Test-Check 'Browse-picked image can be taken off' (@($script:IsoRows).Count -eq 4 -and -not $script:PickedRow -and (Test-Path -LiteralPath $script:TestOutside)) "$(@($script:IsoRows).Count)"
+                    Restore-IsoToList
+                    Test-Check 'Put them all back' (-not $script:Settings.Removed -and @($script:IsoRows).Count -eq 4)
+                    Remove-Item -LiteralPath $script:TestOutside -Force
+                }
+                30 {
                     [void](Select-TestIso 'Test Linux.iso')
                     Save-TestShot 'test-main.png'
                     Test-Check 'Title shows the version' ($script:Window.Title -eq "Bootable USB Maker v$script:AppVersion") $script:Window.Title

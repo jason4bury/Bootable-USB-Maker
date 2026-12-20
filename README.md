@@ -12,7 +12,7 @@ Make a bootable USB stick from a Windows or Linux disc image, safely.
 
 Bootable USB Maker is a PowerShell/WPF tool that turns a disc image (an `.iso` file) into a USB stick a PC can start from: a Windows installer, a Linux live or install image, or a rescue disc. It's built to never wipe the wrong drive.
 
-- **Your disc images in one list**: every `.iso` in the folder you choose (and the folders inside it), with its size and what it is. Search as you type, or **Browse** for an `.iso` anywhere else.
+- **Your disc images in one list**: every `.iso` in the folder you choose (and the folders inside it), with its size and what it is. Search as you type, or **Browse** for an `.iso` anywhere else. Right-click one and choose **Remove from list** (or press Delete) to hide an image you don't want listed; the file isn't touched, and Settings puts it back.
 - **Knows what each image is**: it opens the image read only for a moment and tells you whether it's a Windows installer, an image that starts UEFI PCs (like most Linux images), one for older BIOS PCs only, or a hybrid image that can be written byte for byte.
 - **Only USB sticks are listed**: never a drive inside the PC, the drive Windows runs from or one with the page file on it, and USB drives over 256 GB only if you allow them in Settings. A grey line says how many drives were left out and why. The list updates by itself when you plug a stick in.
 - **You type the stick's letter** before anything is wiped, and the stick is checked again at the moment of wiping, in the part that runs as admin too.
@@ -57,7 +57,7 @@ Double-click **Build.cmd** in the repo folder. It reads `build.json`, checks eve
 ## 🚀 Usage
 
 1. Start Bootable USB Maker. The first time, press **Choose folder...** and pick the folder you keep your disc images in (you can change it in **Settings**).
-2. **Disc image**: pick one from the list (type in the search box to find it), or press **Browse...**. The panel under the list says what it is.
+2. **Disc image**: pick one from the list (type in the search box to find it), or press **Browse...**. The panel under the list says what it is. To take one off the list (only the entry, never the file), right-click it and choose **Remove from list**, press **Remove from list**, or press Delete; **Settings** lists them and puts them back.
 3. **USB stick**: plug one in. It appears by itself; **Refresh** (F5) looks again.
 4. **Options**: the usual choice is **UEFI PCs (GPT)** and **FAT32**. Tick the **Windows 11 extras** you want for a Windows image, **Write as a raw disk image** for a hybrid image that needs it, and **Check the stick afterwards** if you like.
 5. Press **Make USB stick...** (Ctrl+M), type the stick's drive letter and say yes to Windows' admin question.
