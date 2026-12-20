@@ -1,0 +1,266 @@
+﻿<#
+    Start test (not in the release). Never touches a disk: the USB list is made up and nothing is launched.
+    Make the made-up disc images first, then run the app with this test:
+        .\tools\New-TestIso.ps1 -OutDir "$env:TEMP\BUM-Test\ISOs"
+        .\tools\Run-StartTest.ps1           (sets BUM_DATA_DIR, BUM_FAKE_DISKS and BUM_TEST_HOOK, then starts the app)
+    Dot-sourced by the app once its window shows. Checks the drive filter with made-up disks (a system NVMe drive,
+    an internal SATA drive, a 2 TB USB hard drive, USB sticks of every kind, a test VHD), the worker's last check,
+    stick names, the Windows 11 answer file, what each made-up disc image is (opened read only), the options,
+    the search, the wipe question (typing the letter), the job the Make button writes (with launching swapped
+    for a stand-in), the progress and finish panels, then opens every window and saves pictures of them.
+    TEST PASS / FAIL lines go to the log and to test-results.txt in the data folder. BUM_TEST_KEEP=1 leaves it open.
+#>
+$script:TestStep = 0
+$script:TestFails = 0
+$script:TestPasses = 0
+$script:TestResults = Join-Path $script:DataDir 'test-results.txt'
+Set-Content -LiteralPath $script:TestResults -Value "Bootable USB Maker start test $(Get-Date -Format s)" -Encoding UTF8
+
+function script:Test-Check([string]$What, [bool]$Ok, [string]$Detail = '') {
+    if ($Ok) { $script:TestPasses++ } else { $script:TestFails++ }
+    $line = 'TEST {0}: {1}{2}' -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $What, $(if ($Detail) { " ($Detail)" } else { '' })
+    Write-AppLog $line
+    Add-Content -LiteralPath $script:TestResults -Value $line -Encoding UTF8
+}
+function script:Save-TestShot([string]$Name, $Visual = $script:Window.Content) {
+    $Visual.UpdateLayout()
+    $m = $Visual.Margin; $w = [int]($Visual.ActualWidth + $m.Left + $m.Right); $h = [int]($Visual.ActualHeight + $m.Top + $m.Bottom)
+    $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap ($w * 2), ($h * 2), 192, 192, ([Windows.Media.PixelFormats]::Pbgra32)
+    $rtb.Render($Visual)
+    $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+    $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+    $fs = [IO.File]::Create((Join-Path $script:DataDir $Name)); $enc.Save($fs); $fs.Close()
+}
+function script:New-FakeDisk([int]$Number, [string]$Bus, [double]$Size, [string]$Media, [switch]$System, [switch]$Boot, [switch]$Page, [string]$Id = '') {
+    return [pscustomobject]@{ Number = $Number; UniqueId = $(if ($Id) { $Id } else { "ID$Number" }); Name = "Disk $Number"; BusType = $Bus; Size = $Size
+        IsSystem = [bool]$System; IsBoot = [bool]$Boot; IsOffline = $false; IsWindowsDisk = [bool]$System; HasPageFile = [bool]$Page; MediaType = $Media; Letters = @(); PartitionStyle = 'MBR' }
+}
+function script:Show-TestDialog([scriptblock]$Open, [string]$Shot, [scriptblock]$While) {
+    <# Opens a dialog, runs $While on it a moment later, saves a picture and closes it. #>
+    $script:TestDlg = @{ Shot = $Shot; While = $While }
+    $dt = New-Object Windows.Threading.DispatcherTimer
+    $dt.Interval = [TimeSpan]::FromMilliseconds(900)
+    $dt.Add_Tick({
+            $this.Stop()
+            try {
+                $w = @($script:Window.OwnedWindows)[-1]
+                if ($script:TestDlg.While) { & $script:TestDlg.While $w }
+                if ($script:TestDlg.Shot) { Save-TestShot $script:TestDlg.Shot $w.Content }
+                Test-Check "Window opens: $($w.Title)" $true
+                $w.Close()
+            } catch { Test-Check "Window: $($script:TestDlg.Shot)" $false $_.Exception.Message; try { @($script:Window.OwnedWindows)[-1].Close() } catch { Write-Verbose 'none' } }
+        })
+    $dt.Start()
+    & $Open
+}
+function script:Select-TestIso([string]$Name) {
+    $ui = $script:UI
+    foreach ($r in $ui.LstIso.Items) { if ($r.Name -eq $Name) { $ui.LstIso.SelectedItem = $r; return $true } }
+    return $false
+}
+
+# ---------------------------------------------------------------------------
+#  No window needed: the drive filter, the worker's last check, names and the answer file
+# ---------------------------------------------------------------------------
+$sys = New-FakeDisk 0 'NVMe' 2TB 'Fixed hard disk media' -System -Boot -Page
+$sata = New-FakeDisk 1 'SATA' 4TB 'Fixed hard disk media'
+$usbHdd = New-FakeDisk 5 'USB' 2TB 'External hard disk media'
+$usbSsd = New-FakeDisk 6 'USB' 500GB 'External hard disk media'
+$stick = New-FakeDisk 7 'USB' 32GB 'Removable Media'
+$fixedStick = New-FakeDisk 8 'USB' 64GB 'Fixed hard disk media'
+$reader = New-FakeDisk 9 'USB' 0 'Removable Media'
+$pageStick = New-FakeDisk 10 'USB' 16GB 'Removable Media' -Page
+$bootUsb = New-FakeDisk 11 'USB' 128GB 'External hard disk media' -Boot
+$vhd = New-FakeDisk 12 'File Backed Virtual' 300MB 'Fixed hard disk media'
+$sas = New-FakeDisk 13 'SAS' 1TB 'Fixed hard disk media'
+$all = @($sys, $sata, $usbHdd, $usbSsd, $stick, $fixedStick, $reader, $pageStick, $bootUsb, $vhd, $sas)
+$passed = @($all | Where-Object { -not (Get-DiskRefusal -Disk $_ -MaxBytes 256GB) })
+Test-Check 'Filter: only the USB stick passes (256 GB limit)' ($passed.Count -eq 1 -and $passed[0].Number -eq 7) (($passed | ForEach-Object Number) -join ',')
+Test-Check 'Filter: system NVMe refused' ((Get-DiskRefusal $sys 256GB) -eq 'Internal') (Get-DiskRefusal $sys 256GB)
+Test-Check 'Filter: internal SATA refused' ((Get-DiskRefusal $sata 256GB) -eq 'Internal')
+Test-Check 'Filter: SAS refused' ((Get-DiskRefusal $sas 0) -eq 'Internal')
+Test-Check 'Filter: 2 TB USB hard drive refused (too big)' ((Get-DiskRefusal $usbHdd 256GB) -eq 'TooBig')
+Test-Check 'Filter: 500 GB USB SSD refused (too big)' ((Get-DiskRefusal $usbSsd 256GB) -eq 'TooBig')
+Test-Check 'Filter: USB stick Windows calls fixed refused' ((Get-DiskRefusal $fixedStick 256GB) -eq 'Fixed')
+Test-Check 'Filter: empty card reader refused' ((Get-DiskRefusal $reader 256GB) -eq 'Empty')
+Test-Check 'Filter: USB stick with the page file refused' ((Get-DiskRefusal $pageStick 256GB) -eq 'System')
+Test-Check 'Filter: USB drive Windows starts from refused' ((Get-DiskRefusal $bootUsb 0) -eq 'System')
+Test-Check 'Filter: test VHD refused by the app' ((Get-DiskRefusal $vhd 0) -eq 'Internal')
+$passedBig = @($all | Where-Object { -not (Get-DiskRefusal -Disk $_ -MaxBytes 0) })
+Test-Check 'Filter: allowing big drives adds only the USB hard drive and SSD' (($passedBig | ForEach-Object Number) -join ',' -eq '5,6,7') (($passedBig | ForEach-Object Number) -join ',')
+Test-Check 'Worker: the chosen stick is accepted' ((Get-WorkerRefusal -Disk $stick -ChosenId 'ID7' -MaxBytes 256GB) -eq '')
+Test-Check 'Worker: a swapped stick is refused' ((Get-WorkerRefusal -Disk $stick -ChosenId 'OTHER' -MaxBytes 256GB) -like '*changed*')
+Test-Check 'Worker: a VHD is refused in a normal run' ((Get-WorkerRefusal -Disk $vhd -ChosenId 'ID12' -MaxBytes 0) -like '*virtual disk*')
+Test-Check 'Worker: the system disk is refused' ((Get-WorkerRefusal -Disk $sys -ChosenId 'ID0' -MaxBytes 0) -ne '')
+Test-Check 'Worker: SATA refused' ((Get-WorkerRefusal -Disk $sata -ChosenId 'ID1' -MaxBytes 0) -ne '')
+Test-Check 'Worker test run: the test VHD is accepted' ((Get-WorkerRefusal -Disk $vhd -TestVhdNumber 12) -eq '')
+Test-Check 'Worker test run: a USB stick is refused' ((Get-WorkerRefusal -Disk $stick -TestVhdNumber 7) -like '*refused a USB*')
+Test-Check 'Worker test run: SATA is refused' ((Get-WorkerRefusal -Disk $sata -TestVhdNumber 1) -like '*refused a SATA*')
+Test-Check 'Worker test run: NVMe is refused' ((Get-WorkerRefusal -Disk $sys -TestVhdNumber 0) -like '*refused a NVMe*')
+Test-Check 'Worker test run: another VHD is refused' ((Get-WorkerRefusal -Disk $vhd -TestVhdNumber 3) -like '*not the test VHD*')
+$bigVhd = New-FakeDisk 12 'File Backed Virtual' 10GB 'Fixed hard disk media'
+Test-Check 'Worker test run: a big VHD is refused' ((Get-WorkerRefusal -Disk $bigVhd -TestVhdNumber 12) -like '*4 GB or smaller*')
+
+Test-Check 'Label: FAT32 capitals, 11 at most' ((Get-SafeLabel 'Example Linux 26.04 amd64' 'FAT32') -eq 'EXAMPLE LIN') (Get-SafeLabel 'Example Linux 26.04 amd64' 'FAT32')
+Test-Check 'Label: NTFS keeps case' ((Get-SafeLabel 'Rescue: disc*' 'NTFS') -eq 'Rescue disc') (Get-SafeLabel 'Rescue: disc*' 'NTFS')
+Test-Check 'Label: empty becomes BOOT USB' ((Get-SafeLabel '' 'FAT32') -eq 'BOOT USB')
+Test-Check 'Label: accents dropped on FAT32' ((Get-SafeLabel 'Café' 'FAT32') -eq 'CAF') (Get-SafeLabel 'Café' 'FAT32')
+
+$x = [xml](New-AutoUnattend -BypassChecks $true -LocalAccount $true)
+$ns = New-Object Xml.XmlNamespaceManager $x.NameTable; $ns.AddNamespace('u', 'urn:schemas-microsoft-com:unattend')
+$pe = @($x.SelectNodes("//u:settings[@pass='windowsPE']//u:Path", $ns) | ForEach-Object InnerText)
+Test-Check 'Answer file: LabConfig keys in windowsPE' (($pe -match 'BypassTPMCheck').Count -eq 2 -and ($pe -match 'BypassSecureBootCheck').Count -eq 2 -and ($pe -match 'BypassRAMCheck').Count -eq 2) "$($pe.Count) commands"
+Test-Check 'Answer file: BypassNRO in specialize' (@($x.SelectNodes("//u:settings[@pass='specialize']//u:Path", $ns) | Where-Object { $_.InnerText -match 'BypassNRO' }).Count -eq 2)
+Test-Check 'Answer file: no online-account screens in oobeSystem' (@($x.SelectNodes("//u:settings[@pass='oobeSystem']//u:HideOnlineAccountScreens", $ns)).Count -eq 2)
+Test-Check 'Answer file: answers nothing else (no disk, key, account or language)' (@($x.SelectNodes('//u:DiskConfiguration|//u:ProductKey|//u:LocalAccounts|//u:UILanguage|//u:ImageInstall', $ns)).Count -eq 0)
+$x2 = New-AutoUnattend -BypassChecks $true -LocalAccount $false
+Test-Check 'Answer file: only what is ticked' (([regex]::Matches($x2, '<settings ')).Count -eq 1 -and $x2 -notmatch 'BypassNRO' -and ([xml]$x2))
+
+$isoDir = $script:Settings.IsoFolder
+Test-Check 'Hybrid image found' (Test-HybridIso (Join-Path $isoDir 'Test Hybrid.iso'))
+Test-Check 'Plain image is not hybrid' (-not (Test-HybridIso (Join-Path $isoDir 'Test Linux.iso')))
+
+# ---------------------------------------------------------------------------
+#  With the window: a step every 400 ms
+# ---------------------------------------------------------------------------
+$t = New-Object Windows.Threading.DispatcherTimer
+$t.Interval = [TimeSpan]::FromMilliseconds(400)
+$t.Add_Tick({
+        $script:TestStep++
+        $ui = $script:UI
+        try {
+            switch ($script:TestStep) {
+                2 {
+                    Test-Check 'Disc images listed' (@($script:IsoRows).Count -eq 4 -and $ui.LstIso.Items.Count -eq 4) "$(@($script:IsoRows).Count)"
+                    Test-Check 'Only the made-up stick is listed' (@($script:Sticks).Count -eq 1 -and $script:Sticks[0].Name -eq 'Example USB stick') "$(@($script:Sticks).Count)"
+                    Test-Check 'Hidden drives line' ($ui.TxtHidden.Text -like '*2 inside the PC*' -and $ui.TxtHidden.Text -like '*1 USB drive over 256 GB*') $ui.TxtHidden.Text
+                    Test-Check 'Status bar counts' ($ui.TxtCounts.Text -eq '4 disc images  ·  1 USB stick  ·  3 other drives hidden') $ui.TxtCounts.Text
+                    Test-Check 'Stick picked by itself' ($null -ne (Get-SelectedStick))
+                    Test-Check 'Make is off with no image' (-not $ui.BtnMake.IsEnabled)
+                    $ui.TxtSearch.Text = 'hybrid'
+                }
+                3 {
+                    Test-Check 'Search' ($ui.LstIso.Items.Count -eq 1) "$($ui.LstIso.Items.Count)"
+                    Test-Check 'Counts follow the search' ($ui.TxtCounts.Text -like '1 of 4 disc images*') $ui.TxtCounts.Text
+                    $ui.TxtSearch.Clear()
+                    Test-Check 'Clear search' ($ui.LstIso.Items.Count -eq 4)
+                    [void](Select-TestIso 'Test Windows.iso')
+                    $script:TestWait = 0
+                }
+                4 {
+                    if ($script:Probe -and $script:TestWait++ -lt 60) { $script:TestStep--; return }
+                    $s = Get-Selected
+                    Test-Check 'Windows image: kind' ($s.Info.Kind -eq 'Windows' -and $s.Info.Arch -eq '64-bit (x64)') "$($s.Info.Kind) $($s.Info.Arch) $($s.Info.Problem)"
+                    Test-Check 'Windows image: install.wim found' ($s.Info.Wim -eq 'sources\install.wim' -and $s.Info.HasBootsect) "$($s.Info.Wim) $(Format-Size $s.Info.WimSize)"
+                    Test-Check 'Windows image: opened read only and closed again' (-not (Get-DiskImage -ImagePath (Join-Path $script:Settings.IsoFolder 'Test Windows.iso')).Attached)
+                    Test-Check 'List shows what it is' ((Get-SelectedIso).TypeText -eq 'Windows installer') (Get-SelectedIso).TypeText
+                    Test-Check 'Name on the stick from the image' ($ui.TxtLabel.Text -eq 'TEST_WIN') $ui.TxtLabel.Text
+                    Test-Check 'Windows 11 extras on' ($ui.ChkBypass.IsEnabled -and $ui.ChkLocal.IsEnabled)
+                    Test-Check 'Raw image off (not hybrid)' (-not $ui.ChkRaw.IsEnabled)
+                    Test-Check 'Make is ready' ($ui.BtnMake.IsEnabled)
+                    $ui.ChkBypass.IsChecked = $true; $ui.ChkLocal.IsChecked = $true; $ui.ChkCheck.IsChecked = $true; Update-Ready
+                    Save-TestShot 'test-windows.png'
+                    [void](Select-TestIso 'Test BIOS only.iso'); $script:TestWait = 0
+                }
+                5 {
+                    if ($script:Probe -and $script:TestWait++ -lt 60) { $script:TestStep--; return }
+                    $s = Get-Selected
+                    Test-Check 'BIOS-only image: kind' ($s.Info.Kind -eq 'Bios') $s.Info.Kind
+                    Test-Check 'BIOS-only image can''t be made by copying' (-not $ui.BtnMake.IsEnabled -and $s.Problem -like '*won''t make a stick*') $s.Problem
+                    Test-Check 'Windows extras off for other images' (-not $ui.ChkBypass.IsEnabled -and -not $ui.ChkBypass.IsChecked)
+                    [void](Select-TestIso 'Test Hybrid.iso'); $script:TestWait = 0
+                }
+                6 {
+                    if ($script:Probe -and $script:TestWait++ -lt 60) { $script:TestStep--; return }
+                    $s = Get-Selected
+                    Test-Check 'Hybrid image: kind and raw option' ($s.Info.Kind -eq 'Uefi' -and $s.Info.Hybrid -and $ui.ChkRaw.IsEnabled) "$($s.Info.Kind) $($s.Info.Hybrid)"
+                    $ui.ChkRaw.IsChecked = $true; Update-Ready
+                    $s = Get-Selected
+                    Test-Check 'Raw mode greys the file options' ($s.Raw -and -not $ui.FilesOptions.IsEnabled -and $ui.TxtOptNote.Text -like '*byte for byte*') $ui.TxtOptNote.Text
+                    Test-Check 'Raw mode needs the image size only' ($s.Need -eq $s.Row.Size)
+                    $ui.ChkRaw.IsChecked = $false
+                    [void](Select-TestIso 'Test Linux.iso'); $script:TestWait = 0
+                }
+                7 {
+                    if ($script:Probe -and $script:TestWait++ -lt 60) { $script:TestStep--; return }
+                    $s = Get-Selected
+                    Test-Check 'Linux image: kind' ($s.Info.Kind -eq 'Uefi' -and -not $s.Info.Hybrid) $s.Info.Kind
+                    $ui.CmbFs.SelectedIndex = 1; Update-Ready
+                    Test-Check 'NTFS warns about UEFI' ($ui.TxtOptNote.Text -like '*NTFS*' -and $ui.TxtOptNote.Foreground.ToString() -eq (Get-Brush 'Warn').ToString()) $ui.TxtOptNote.Text
+                    $ui.CmbFs.SelectedIndex = 0; $ui.CmbScheme.SelectedIndex = 1; Update-Ready
+                    Test-Check 'MBR Linux note' ($ui.TxtOptNote.Text -like '*UEFI PCs only*') $ui.TxtOptNote.Text
+                    $ui.CmbScheme.SelectedIndex = 0; Update-Ready
+                    # The wipe question: the right letter has to be typed.
+                    Show-TestDialog { [void](Show-WipeConfirm -Stick $script:Sticks[0] -IsoName 'Test Linux.iso' -How 'FAT32, for UEFI PCs') } 'test-confirm.png' {
+                        param($w)
+                        $box = $w.FindName('CfBox'); $yes = $w.FindName('CfYes')
+                        Test-Check 'Wipe question names the stick' ($w.FindName('CfHead').Text -like '*Example USB stick*F:*') $w.FindName('CfHead').Text
+                        Test-Check 'Wipe button off at first' (-not $yes.IsEnabled)
+                        $box.Text = 'G'; Test-Check 'Wrong letter keeps it off' (-not $yes.IsEnabled)
+                        $box.Text = 'f'; Test-Check 'Typing F turns it on' ($yes.IsEnabled) $box.Text
+                        $box.Text = 'F'
+                    }
+                }
+                9 {
+                    Test-Check 'Closing the question says no' (-not $script:ConfirmAnswer)
+                    # Make the stick, with the question answered and launching swapped for a stand-in.
+                    function script:Show-WipeConfirm { param($Stick, $IsoName, $How) return $true }
+                    $script:TestLaunched = $null
+                    $script:TestLaunch = { param($a) $script:TestLaunched = $a; return [pscustomobject]@{ HasExited = $false } }
+                    $ui.ChkCheck.IsChecked = $true; Update-Ready
+                    Start-MakeUsb
+                    $job = Get-Content -LiteralPath (Join-Path $script:DataDir 'Work\job.json') -Raw | ConvertFrom-Json
+                    Test-Check 'Make: worker started with -UsbJob' ($script:TestLaunched -contains '-UsbJob' -and -not ($script:TestLaunched -contains '-TestVhd')) ($script:TestLaunched -join ' ')
+                    Test-Check 'Make: job names the stick' ($job.DiskNumber -eq 7 -and $job.DiskId -eq 'FAKE-STICK' -and $job.MaxBytes -eq 256GB) "$($job.DiskNumber) $($job.DiskId)"
+                    Test-Check 'Make: job options' ($job.Mode -eq 'Files' -and $job.Scheme -eq 'GPT' -and $job.FileSystem -eq 'FAT32' -and $job.Label -eq 'TEST_LINUX' -and $job.Check -and -not $job.BypassChecks) "$($job.Mode) $($job.Scheme) $($job.FileSystem) $($job.Label)"
+                    Test-Check 'Make: buttons off while working' (-not $ui.BtnMake.IsEnabled -and -not $ui.CmbUsb.IsEnabled -and $ui.WorkPanel.Visibility -eq 'Visible')
+                    $o = @{ Step = 'Copy'; Percent = 42.5; Text = 'Copying casper\filesystem.squashfs (file 3 of 5)'; Note = '1.2 MB of 2.4 MB'; Done = $false; Problem = ''; Letter = '' }
+                    [IO.File]::WriteAllText((Join-Path $script:DataDir 'Work\status.json'), (ConvertTo-Json $o))
+                }
+                11 {
+                    Test-Check 'Progress shown' ($ui.WorkBar.Value -eq 42.5 -and $ui.TxtWork.Text -like 'Copying casper*') "$($ui.WorkBar.Value) $($ui.TxtWork.Text)"
+                    Save-TestShot 'test-working.png'
+                    $o = @{ Step = 'Done'; Percent = 100; Text = 'The stick is ready.'; Note = 'Checked: all 5 files match the image.'; Done = $true; Problem = ''; Letter = 'F' }
+                    [IO.File]::WriteAllText((Join-Path $script:DataDir 'Work\status.json'), (ConvertTo-Json $o))
+                }
+                13 {
+                    Test-Check 'Finish panel' ($ui.DonePanel.Visibility -eq 'Visible' -and $ui.TxtDoneHead.Text -like '*(F:) is ready*' -and $ui.BtnEject.Visibility -eq 'Visible' -and $ui.TxtDone.Text -like '*Checked*') $ui.TxtDoneHead.Text
+                    Test-Check 'Buttons back on' ($ui.BtnMake.IsEnabled -and $ui.CmbUsb.IsEnabled)
+                    Test-Check 'Job file removed' (-not (Test-Path -LiteralPath (Join-Path $script:DataDir 'Work\job.json')))
+                    Save-TestShot 'test-done.png'
+                    $script:TestLaunch = $null
+                    # Failed run
+                    $script:TestLaunch = { param($a) return [pscustomobject]@{ HasExited = $true } }
+                    $script:TestOrigMsg = ${function:Show-AppMessage}
+                    function script:Show-AppMessage { param($Text, $Title, $YesText, $NoText, $Owner) $script:TestLastMessage = $Text; return $false }
+                    Start-MakeUsb
+                    $o = @{ Step = 'Failed'; Percent = 0; Text = ''; Note = ''; Done = $true; Problem = 'Test problem'; Letter = '' }
+                    [IO.File]::WriteAllText((Join-Path $script:DataDir 'Work\status.json'), (ConvertTo-Json $o))
+                }
+                15 {
+                    Test-Check 'A failed run says why' ($script:TestLastMessage -like '*Test problem*' -and $ui.TxtStatus.Text -like '*wasn''t made*') $script:TestLastMessage
+                    $script:TestLaunch = $null
+                    ${function:script:Show-AppMessage} = $script:TestOrigMsg
+                    Show-TestDialog { Show-Settings } 'test-settings.png' {
+                        param($w)
+                        Test-Check 'Settings shows the folder' ($w.FindName('SFolder').Text -eq $script:Settings.IsoFolder)
+                    }
+                }
+                18 { Show-TestDialog { Show-Help } 'test-help.png' $null }
+                21 { Show-TestDialog { Show-About $script:Window } 'test-about.png' { param($w) Test-Check 'About: version and repo' ($w.FindName('AboutVersion').Text -eq "Version $script:AppVersion" -and $w.FindName('AboutRepoText').Text -like '*Bootable-USB-Maker') } }
+                24 {
+                    [void](Select-TestIso 'Test Linux.iso')
+                    Save-TestShot 'test-main.png'
+                    Test-Check 'Title shows the version' ($script:Window.Title -eq "Bootable USB Maker v$script:AppVersion") $script:Window.Title
+                    Test-Check 'Log written' (Test-Path -LiteralPath $script:LogPath) $script:LogPath
+                    $line = "TEST DONE: $script:TestPasses passed, $script:TestFails failed"
+                    Write-AppLog $line; Add-Content -LiteralPath $script:TestResults -Value $line -Encoding UTF8
+                    $this.Stop()
+                    if (-not $env:BUM_TEST_KEEP) { $script:Window.Close() }
+                }
+            }
+        } catch {
+            Test-Check "Step $script:TestStep" $false "$($_.Exception.Message) $($_.InvocationInfo.ScriptLineNumber)"
+        }
+    })
+$t.Start()

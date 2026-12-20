@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with versions numbered
+`<major>.<minor>` and a two-digit minor (v1.00, v1.01 ... v1.10) to match the release folder names.
+
+## [Unreleased]
+
+## [1.00] - 2026-12-20
+First release.
+
+### Added
+- Disc-image list: every `.iso` in the chosen folder and the folders inside it, with size and what it is, a search box with Clear, and Browse for any `.iso`.
+- Opens each picked image read only to tell a Windows installer, a UEFI-bootable image, a BIOS-only image and a hybrid image apart.
+- USB stick list: only removable or external USB drives that aren't the Windows, boot or page-file disk, 256 GB or smaller unless Settings allows bigger. A grey line says how many drives were left out and why. Updates by itself when a stick goes in or out.
+- Type the stick's drive letter to confirm; the elevated part checks the stick again before wiping.
+- GPT (UEFI) or MBR (BIOS and UEFI), FAT32 or NTFS, name on the stick.
+- FAT32: a Windows `install.wim` over 4 GB is split into `.swm` parts with DISM.
+- Windows 11 extras: skip the TPM, Secure Boot and memory checks, and allow a local account (`autounattend.xml`).
+- Raw disk image (dd mode) for hybrid images.
+- Check the stick afterwards against the image.
+- Progress with the current file, Cancel, Eject, and a daily log in `%APPDATA%\Bootable USB Maker\logs`.
+- Settings (disc-image folder, bigger USB drives, look), Help, About, Light/Dark/Windows look, keys (Ctrl+M, F5, Ctrl+F, F1).

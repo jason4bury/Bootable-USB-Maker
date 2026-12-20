@@ -1,0 +1,21 @@
+{
+  "AppName": "Bootable USB Maker",
+  "EntryScript": "src\\Bootable-USB-Maker.ps1",
+  "Icon": "assets\\Bootable-USB-Maker.ico",
+  "Side": "Home",
+  "Description": "PowerShell/WPF tool for making bootable USB sticks from ISO disc images",
+  "RequireAdmin": false,
+  "Release": {
+    "Files": {
+      "Bootable-USB-Maker.ps1": "src\\Bootable-USB-Maker.ps1",
+      "New-BootableUSBMakerShortcut.ps1": "src\\New-BootableUSBMakerShortcut.ps1",
+      "Bootable USB Maker.cmd": "release\\Bootable USB Maker.cmd",
+      "assets\\Bootable-USB-Maker.ico": "assets\\Bootable-USB-Maker.ico",
+      "assets\\Bootable-USB-Maker.png": "assets\\Bootable-USB-Maker.png",
+      "README.md": "README.md",
+      "CHANGELOG.md": "CHANGELOG.md",
+      "LICENSE": "LICENSE"
+    },
+    "Shortcut": "New-BootableUSBMakerShortcut.ps1"
+  }
+}
