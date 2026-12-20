@@ -76,6 +76,45 @@ function Format-Size([double]$Bytes) {
     return '{0:N0} KB' -f ([Math]::Max(1.0, $Bytes / 1KB))
 }
 
+function Add-CopierType {
+    <# BumWorker.Copier copies one file in big pieces, reading the next piece while the last one is written,
+       so the stick never waits for the disc image. #>
+    if ('BumWorker.Copier' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+namespace BumWorker {
+    public sealed class Copier : IDisposable {
+        private readonly FileStream src, dst;
+        private byte[] next, spare;
+        private IAsyncResult pending;
+        /// <summary>Two buffers of the same size, shared by every file, so nothing big is made per file.</summary>
+        public Copier(string from, string to, byte[] bufferA, byte[] bufferB) {
+            next = bufferA; spare = bufferB;
+            src = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            try { dst = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan); }
+            catch { src.Dispose(); throw; }
+            pending = src.BeginRead(next, 0, next.Length, null, null);
+        }
+        /// <summary>Writes one piece (while the next is read) and returns its size; 0 when the file is done.</summary>
+        public int Step() {
+            if (pending == null) return 0;
+            int n = src.EndRead(pending); pending = null;
+            if (n <= 0) return 0;
+            byte[] full = next; next = spare; spare = full;
+            pending = src.BeginRead(next, 0, next.Length, null, null);
+            dst.Write(full, 0, n);
+            return n;
+        }
+        public void Dispose() {
+            if (pending != null) { try { src.EndRead(pending); } catch { } pending = null; }
+            src.Dispose(); dst.Dispose();
+        }
+    }
+}
+'@
+}
+
 function Get-StepPercent([double]$From, [double]$To, [double]$Done, [double]$Total) {
     <# Where the progress bar is during a step that runs from From% to To%. Doubles throughout: sizes go far past 2 GB. #>
     if ($Total -le 0) { return $From }
@@ -232,7 +271,12 @@ function Get-SafeLabel {
     $t = ([string]$Text -replace '[\*\?/\\\|\.,;:\+=\[\]<>"]', ' ' -replace '\s+', ' ').Trim()
     if ($FileSystem -eq 'FAT32') {
         $t = ($t -replace '[^\x20-\x7E]', '').ToUpperInvariant()
-        if ($t.Length -gt 11) { $t = $t.Substring(0, 11).Trim() }
+        if ($t.Length -gt 11) {
+            $cut = $t.Substring(0, 11)
+            # Don't leave a one- or two-letter scrap of a cut word: UBUNTU 26 04 1 L gives UBUNTU 26, not UBUNTU 26 0.
+            if ($t[11] -ne ' ' -and $cut -match '^(.{4,}) \S{1,2}$') { $cut = $Matches[1] }
+            $t = $cut.Trim()
+        }
     } elseif ($t.Length -gt 32) { $t = $t.Substring(0, 32).Trim() }
     if (-not $t) { $t = 'BOOT USB' }
     return $t
@@ -521,7 +565,10 @@ namespace BumWorker {
             $part = New-Partition @np
             Set-WorkStatus 'Format' 5 "Formatting the stick ($($job.FileSystem))..."
             $label = Get-SafeLabel ([string]$job.Label) ([string]$job.FileSystem)
-            $null = Format-Volume -Partition $part -FileSystem ([string]$job.FileSystem) -NewFileSystemLabel $label -Confirm:$false -Force
+            $fv = @{ Partition = $part; FileSystem = [string]$job.FileSystem; NewFileSystemLabel = $label; Confirm = $false; Force = $true }
+            # FAT32 on 8 GB or more: 32 KB blocks (Windows picks 16 KB), so the stick does fewer, bigger writes.
+            if ($fat -and $part.Size -ge 8GB) { $fv.AllocationUnitSize = 32KB }
+            $null = Format-Volume @fv
             $letter = Wait-Letter $n $part.PartitionNumber
             if (-not $letter) { throw "The stick was formatted but Windows didn't give it a drive letter. Take it out, put it back and make it again." }
             $dest = "$($letter):\"
@@ -529,9 +576,10 @@ namespace BumWorker {
         }
         Test-Cancel
 
-        # Copy, in 4 MB pieces so the progress bar moves on the big files too.
+        # Copy in 16 MB pieces, reading the next piece from the image while the stick writes the last one.
         foreach ($dd in $dirs) { [void][IO.Directory]::CreateDirectory((Join-Path $dest $dd.FullName.Substring($src.Length))) }
-        $buffer = New-Object byte[] (4MB)
+        Add-CopierType
+        $bufA = New-Object byte[] (16MB); $bufB = New-Object byte[] (16MB)
         $done = 0.0; $count = 0
         $tick = [Diagnostics.Stopwatch]::StartNew(); $start = [Diagnostics.Stopwatch]::StartNew()
         $copyEnd = if ($split) { 70 } else { 90 }
@@ -539,24 +587,20 @@ namespace BumWorker {
             $count++
             $rel = $f.FullName.Substring($src.Length)
             $to = Join-Path $dest $rel
-            $in = [IO.File]::OpenRead($f.FullName)
+            $cp = New-Object BumWorker.Copier $f.FullName, $to, $bufA, $bufB
             try {
-                $out = [IO.File]::Create($to)
-                try {
-                    while (($r = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                        $out.Write($buffer, 0, $r)
-                        $done += $r
-                        if ($tick.ElapsedMilliseconds -ge 400) {
-                            $tick.Restart()
-                            Test-Cancel
-                            $when = Get-TimeLeft $done $total $start.Elapsed.TotalSeconds
-                            Set-WorkStatus 'Copy' (Get-StepPercent 7 $copyEnd $done $total) ('Copying {0} (file {1} of {2})' -f $rel, $count, $files.Count) -Note ('{0} of {1}, {2}' -f (Format-Size $done), (Format-Size $total), $when)
-                        }
+                while (($r = $cp.Step()) -gt 0) {
+                    $done += $r
+                    if ($tick.ElapsedMilliseconds -ge 400) {
+                        $tick.Restart()
+                        Test-Cancel
+                        $when = Get-TimeLeft $done $total $start.Elapsed.TotalSeconds
+                        Set-WorkStatus 'Copy' (Get-StepPercent 7 $copyEnd $done $total) ('Copying {0} (file {1} of {2})' -f $rel, $count, $files.Count) -Note ('{0} of {1}, {2}' -f (Format-Size $done), (Format-Size $total), $when)
                     }
-                } finally { $out.Dispose() }
-            } finally { $in.Dispose() }
+                }
+            } finally { $cp.Dispose() }
         }
-        Write-WorkLog ('Copied {0} files, {1} in {2:N0} s' -f $files.Count, (Format-Size $total), $start.Elapsed.TotalSeconds)
+        Write-WorkLog ('Copied {0} files, {1} in {2:N0} s ({3:N1} MB/s)' -f $files.Count, (Format-Size $total), $start.Elapsed.TotalSeconds, ($total / 1MB / [Math]::Max(1.0, $start.Elapsed.TotalSeconds)))
 
         # A Windows install.wim over 4 GB on FAT32: DISM splits it into install.swm, install2.swm ...
         if ($split) {

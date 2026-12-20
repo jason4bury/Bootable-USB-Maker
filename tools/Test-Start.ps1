@@ -103,6 +103,7 @@ Test-Check 'Worker test run: a big VHD is refused' ((Get-WorkerRefusal -Disk $bi
 
 Test-Check 'Label: FAT32 capitals, 11 at most' ((Get-SafeLabel 'Example Linux 26.04 amd64' 'FAT32') -eq 'EXAMPLE LIN') (Get-SafeLabel 'Example Linux 26.04 amd64' 'FAT32')
 Test-Check 'Label: NTFS keeps case' ((Get-SafeLabel 'Rescue: disc*' 'NTFS') -eq 'Rescue disc') (Get-SafeLabel 'Rescue: disc*' 'NTFS')
+Test-Check 'Label: no scrap of a cut word' ((Get-SafeLabel 'Ubuntu 26.04.1 L' 'FAT32') -eq 'UBUNTU 26') (Get-SafeLabel 'Ubuntu 26.04.1 L' 'FAT32')
 Test-Check 'Label: empty becomes BOOT USB' ((Get-SafeLabel '' 'FAT32') -eq 'BOOT USB')
 Test-Check 'Label: accents dropped on FAT32' ((Get-SafeLabel 'Café' 'FAT32') -eq 'CAF') (Get-SafeLabel 'Café' 'FAT32')
 
