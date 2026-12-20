@@ -834,6 +834,7 @@ function Get-AppSetting {
         BypassChecks = 'False'
         LocalAccount = 'False'
         Check        = 'False'
+        IsoTab       = ''         # the disc-image tab last shown ('' = All)
         Removed      = ''         # disc images taken off the list (full paths, | between them); the files are never touched
     }
     if (Test-Path -LiteralPath $script:SettingsPath) {
@@ -1339,7 +1340,9 @@ WHAT IT DOES
 Bootable USB Maker turns a disc image (an .iso file) into a USB stick a PC can start from: a Windows installer, a Linux live or install image, or a rescue disc. Pick the image on the left, the stick on the right, and press Make USB stick.
 
 1  DISC IMAGE
-The list shows every .iso file in your disc-image folder and the folders inside it, with its size. Choose the folder in Settings (the first time, the list offers a Choose folder button). Type in the search box to find one, or press Browse to pick an .iso from anywhere else.
+The list shows every .iso file in your disc-image folder and the folders inside it, with its size and what it is. Choose the folder in Settings (the first time, the list offers a Choose folder button).
+Tabs, like ISO Library: each folder in your disc-image folder has a tab of its own (a Linux folder gives a Linux tab, with the folders inside it included), and All shows every tab. Inside a tab, each folder under the tab's folder gets a heading (the Linux tab shows Arch, Ubuntu and so on), with any images straight in the tab's folder first. Images straight in your disc-image folder are under that folder's own name, and ones picked with Browse under Picked with Browse. The app remembers the tab you last used.
+Type in the search box to find one: the search looks in every tab, by name or folder. Or press Browse to pick an .iso from anywhere else.
 To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start. Settings shows the ones taken off and puts them back (Browse to one puts it back too).
 When you pick one, the app opens it read only for a moment to see what it is:
 Windows installer: has sources\install.wim (or .esd). Starts UEFI PCs, and older BIOS PCs too with the MBR choice.
@@ -1532,15 +1535,61 @@ function Show-Settings {
 #  Disc images: the .iso files in the chosen folder and the folders inside it.
 #  BUM_FAKE_ISOS=1 gives a made-up list (for README pictures).
 # ---------------------------------------------------------------------------
+if (-not ('BumUi.IsoRow' -as [type])) {
+    Add-Type -TypeDefinition @'
+namespace BumUi {
+    /// <summary>One disc image in the list. Group is its tab, Section its heading inside the tab, Sub any deeper folders.</summary>
+    public class IsoRow {
+        public string Name { get; set; }
+        public string Path { get; set; }
+        public string Folder { get; set; }
+        public double Size { get; set; }
+        public string SizeText { get; set; }
+        public string TypeText { get; set; }
+        public string Group { get; set; }
+        public string Section { get; set; }
+        public string Sub { get; set; }
+        public string Info {
+            get {
+                var bits = new System.Collections.Generic.List<string>();
+                foreach (var b in new[] { SizeText, TypeText, Sub }) { if (!string.IsNullOrEmpty(b)) bits.Add(b); }
+                return string.Join("  \u00B7  ", bits);
+            }
+        }
+    }
+}
+'@
+}
+
+$script:PickedTab = 'Picked with Browse'
+function New-IsoRow {
+    <# A list row. Folder is the folder under the disc-image folder ('' = straight in it); the first part names the tab
+       (straight in the folder: the folder's own name, like ISO Library), the second the heading in the tab. #>
+    param([string]$Name, [string]$Path, [string]$Folder, [double]$Size, [string]$TypeText, [string]$RootName)
+    $r = New-Object BumUi.IsoRow
+    $r.Name = $Name; $r.Path = $Path; $r.Folder = $Folder; $r.Size = $Size; $r.SizeText = Format-Size $Size; $r.TypeText = $TypeText
+    $parts = @($Folder -split '\\' | Where-Object { $_ })
+    if ($Folder -eq '(picked)') { $r.Group = $script:PickedTab; $r.Section = ''; $r.Sub = Split-Path -Parent $Path }
+    elseif (-not $parts.Count) { $r.Group = $(if ($RootName) { $RootName } else { 'Disc images' }); $r.Section = ''; $r.Sub = '' }
+    else {
+        $r.Group = $parts[0]
+        $r.Section = if ($parts.Count -gt 1) { $parts[1] } else { '' }
+        $r.Sub = if ($parts.Count -gt 2) { $parts[2..($parts.Count - 1)] -join '\' } else { '' }
+    }
+    return $r
+}
+
 function Get-IsoFiles {
     param([string]$Folder)
     if ($env:BUM_FAKE_ISOS) {
         $fake = @(
-            @('Windows 11 Setup (example).iso', 'Windows', 5.9GB, 'Windows installer'), @('Example Linux 26.04 Desktop.iso', '', 6.1GB, 'Starts UEFI PCs · raw image OK'),
-            @('Example Linux 26.04 Server.iso', '', 3.1GB, 'Starts UEFI PCs · raw image OK'), @('Rescue Disk (example).iso', 'Tools', 812MB, 'Starts UEFI PCs'),
-            @('Old Utilities CD (example).iso', 'Tools', 41MB, 'Older PCs only (BIOS)'), @('Windows 10 Setup (example).iso', 'Windows', 5.1GB, 'Windows installer'),
+            @('Windows 11 Setup (example).iso', 'Windows\Windows 11', 5.9GB, 'Windows installer'), @('Windows 10 Setup (example).iso', 'Windows\Windows 10', 5.1GB, 'Windows installer'),
+            @('Example Linux 26.04 Desktop.iso', 'Linux\Example Linux\26.04', 6.1GB, 'Starts UEFI PCs · raw image OK'),
+            @('Example Linux 26.04 Server.iso', 'Linux\Example Linux\26.04', 3.1GB, 'Starts UEFI PCs · raw image OK'),
+            @('Another Linux 2026.12.iso', 'Linux\Another Linux', 1.1GB, 'Starts UEFI PCs · raw image OK'),
+            @('Rescue Disk (example).iso', 'Tools\Rescue', 812MB, 'Starts UEFI PCs'), @('Old Utilities CD (example).iso', 'Tools\Old', 41MB, 'Older PCs only (BIOS)'),
             @('Memory Tester (example).iso', 'Tools', 19MB, 'Starts UEFI PCs · raw image OK'), @('Example BSD 14.iso', 'Other', 1.2GB, ''))
-        return @($fake | ForEach-Object { [pscustomobject]@{ Name = $_[0]; Path = "X:\Disc images\$(if ($_[1]) { $_[1] + '\' })$($_[0])"; Folder = $_[1]; Size = [double]$_[2]; SizeText = Format-Size $_[2]; TypeText = $_[3] } } | Sort-Object Name)
+        return @($fake | ForEach-Object { New-IsoRow -Name $_[0] -Path "X:\Disc images\$(if ($_[1]) { $_[1] + '\' })$($_[0])" -Folder $_[1] -Size $_[2] -TypeText $_[3] -RootName 'Disc images' } | Sort-Object Name)
     }
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @() }
     $root = $Folder.TrimEnd('\')
@@ -1553,7 +1602,7 @@ function Get-IsoFiles {
             foreach ($f in [IO.Directory]::GetFiles($dir, '*.iso')) {
                 $fi = New-Object IO.FileInfo $f
                 $sub = if ($dir.Length -gt $root.Length) { $dir.Substring($root.Length + 1) } else { '' }
-                $found.Add([pscustomobject]@{ Name = $fi.Name; Path = $fi.FullName; Folder = $sub; Size = [double]$fi.Length; SizeText = Format-Size $fi.Length; TypeText = (Get-CachedTypeText $fi.FullName) })
+                $found.Add((New-IsoRow -Name $fi.Name -Path $fi.FullName -Folder $sub -Size $fi.Length -TypeText (Get-CachedTypeText $fi.FullName) -RootName (Split-Path -Leaf $root)))
             }
             if ($depth -lt 8) {
                 foreach ($s in [IO.Directory]::GetDirectories($dir)) {
@@ -1675,7 +1724,33 @@ STYLES
             <Button x:Name="BtnBrowse" DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0" ToolTip="Pick an .iso file from anywhere"/>
             <TextBox x:Name="TxtSearch" Style="{StaticResource ClearBox}" Tag="Search disc images" ToolTip="Search by name or folder (Ctrl+F)"/>
           </DockPanel>
-          <TextBlock DockPanel.Dock="Top" x:Name="TxtFolder" Style="{StaticResource Note}" Margin="0,8,0,8" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+          <TextBlock DockPanel.Dock="Top" x:Name="TxtFolder" Style="{StaticResource Note}" Margin="0,8,0,6" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+          <ListBox x:Name="LstIsoTabs" DockPanel.Dock="Top" BorderThickness="0" Background="Transparent" Margin="0,0,0,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="A tab for each folder in your disc-image folder">
+            <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="{Ink}"/><Setter Property="FontSize" Value="15"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+                  <Border x:Name="P" Background="Transparent" CornerRadius="6" Padding="10,5,10,3" Margin="0,0,6,4">
+                    <StackPanel>
+                      <ContentPresenter Margin="0,0,0,4"/>
+                      <Border x:Name="U" Height="3" CornerRadius="2" Background="Transparent"/>
+                    </StackPanel>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="P" Property="Background" Value="{Hover}"/></Trigger>
+                    <Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/><Setter TargetName="U" Property="Background" Value="{Accent}"/><Setter TargetName="P" Property="Background" Value="{Band}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value></Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate><DataTemplate>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding Name}"/>
+                <TextBlock Text="{Binding Count}" FontSize="12" FontWeight="Normal" Opacity="0.7" VerticalAlignment="Center" Margin="6,1,0,0"/>
+              </StackPanel>
+            </DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
           <Border DockPanel.Dock="Bottom" x:Name="IsoInfoPanel" Background="{Band}" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
             <StackPanel>
               <DockPanel>
@@ -1687,30 +1762,64 @@ STYLES
             </StackPanel>
           </Border>
           <Grid>
-            <ListView x:Name="LstIso" SelectionMode="Single">
-              <ListView.ContextMenu>
+            <ListBox x:Name="LstIso" SelectionMode="Single" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel">
+              <ListBox.ContextMenu>
                 <ContextMenu>
                   <MenuItem Tag="Remove" Header="Remove from list (the file stays where it is)"/>
                   <MenuItem Tag="Show" Header="Show the file in its folder"/>
                 </ContextMenu>
-              </ListView.ContextMenu>
-              <ListView.View>
-                <GridView>
-                  <GridViewColumn Header="Name" Width="380">
-                    <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="3,0,0,0"/></DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                  <GridViewColumn Header="Size" Width="90">
-                    <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" Margin="0,0,10,0"/></DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                  <GridViewColumn Header="What it is" Width="230">
-                    <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding TypeText}" Foreground="{Soft}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                  <GridViewColumn Header="Folder" Width="120">
-                    <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Folder}" Foreground="{Soft}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
-                  </GridViewColumn>
-                </GridView>
-              </ListView.View>
-            </ListView>
+              </ListBox.ContextMenu>
+              <ListBox.GroupStyle>
+                <GroupStyle>
+                  <GroupStyle.HeaderTemplate>
+                    <DataTemplate>
+                      <Border BorderBrush="{Line}" BorderThickness="0,0,0,1" Margin="4,12,4,6" Padding="2,0,0,6">
+                        <Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding Name}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                          <TextBlock Text="{Binding ItemCount, StringFormat='({0})'}" Opacity="0.7" FontSize="12" VerticalAlignment="Center" Margin="6,1,0,0"/>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+                <GroupStyle>
+                  <GroupStyle.HeaderTemplate>
+                    <DataTemplate>
+                      <Border Margin="14,8,4,2">
+                        <Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding Name}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="{Binding Name}" Foreground="{Accent}" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+                          <TextBlock Text="{Binding ItemCount, StringFormat='({0})'}" Opacity="0.7" FontSize="12" VerticalAlignment="Center" Margin="6,1,0,0"/>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+              </ListBox.GroupStyle>
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                  <Setter Property="Foreground" Value="{Ink}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="B" Background="Transparent" Padding="10,7" Margin="3,1" CornerRadius="6"><ContentPresenter/></Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{Hover}"/></Trigger>
+                      <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{Select}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate></Setter.Value></Setter>
+                </Style>
+              </ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate><DataTemplate>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Text="&#xE958;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{Accent}" VerticalAlignment="Center" Margin="2,0,12,0"/>
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding Info}" Foreground="{Soft}" FontSize="12.5" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+              </DataTemplate></ListBox.ItemTemplate>
+            </ListBox>
             <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" Visibility="Collapsed">
               <TextBlock Text="&#xE958;" FontFamily="Segoe MDL2 Assets" FontSize="40" Foreground="{Soft}" HorizontalAlignment="Center"/>
               <TextBlock x:Name="TxtEmpty" TextWrapping="Wrap" TextAlignment="Center" Foreground="{Soft}" Margin="0,12,0,0"/>
@@ -1938,7 +2047,7 @@ function Update-Ready {
         $how = if ($s.Raw) { 'Raw disk image' } else { "$(if ($s.Scheme -eq 'GPT') { 'UEFI (GPT)' } else { 'BIOS and UEFI (MBR)' }), $($s.FileSystem), named $($s.Label)" }
         [void]$ui.ReadyList.Children.Add((New-ReadyLine $how ($s.IsoOk -and $s.StickOk)))
         $ui.BtnMake.IsEnabled = $s.IsoOk -and $s.StickOk -and -not $busy
-        foreach ($c in 'BtnBrowse', 'LstIso', 'CmbUsb', 'BtnRefresh', 'TxtSearch', 'BtnSettings') { $ui[$c].IsEnabled = -not $busy }
+        foreach ($c in 'BtnBrowse', 'LstIso', 'LstIsoTabs', 'CmbUsb', 'BtnRefresh', 'TxtSearch', 'BtnSettings') { $ui[$c].IsEnabled = -not $busy }
         Update-Counts
     } finally { $script:Updating = $false }
 }
@@ -1948,7 +2057,9 @@ function Update-Counts {
     $n = @($script:IsoRows).Count
     $shown = $ui.LstIso.Items.Count
     $parts = @()
-    $parts += if ($shown -ne $n) { "$shown of $n disc images" } else { "$n disc image$(if ($n -ne 1) { 's' })" }
+    $parts += if ($ui.TxtSearch.Text.Trim()) { "$shown of $n disc images match (every tab)" }
+              elseif ($script:Settings.IsoTab) { "$shown in $($script:Settings.IsoTab), $n disc images in all" }
+              else { "$n disc image$(if ($n -ne 1) { 's' })" }
     if ($script:RemovedHere) { $parts += "$script:RemovedHere taken off the list" }
     $k = @($script:Sticks).Count
     $parts += "$k USB stick$(if ($k -ne 1) { 's' })"
@@ -1968,18 +2079,54 @@ function Set-DefaultsFor($Info) {
     else { $ui.ChkBypass.IsChecked = $script:Settings.BypassChecks -eq 'True'; $ui.ChkLocal.IsChecked = $script:Settings.LocalAccount -eq 'True' }
 }
 
+function Update-IsoTabs {
+    <# The tab strip, like ISO Library: All, then a tab for each folder the disc images are in. #>
+    $ui = $script:UI
+    $tabs = @([pscustomobject]@{ Key = ''; Name = 'All'; Count = @($script:IsoRows).Count })
+    foreach ($g in @($script:IsoRows | Group-Object Group | Sort-Object Name)) { $tabs += [pscustomobject]@{ Key = $g.Name; Name = $g.Name; Count = $g.Count } }
+    if (-not @($tabs | Where-Object { $_.Key -eq $script:Settings.IsoTab }).Count) { $script:Settings.IsoTab = '' }
+    $script:TabsLoading = $true
+    try {
+        $ui.LstIsoTabs.ItemsSource = $tabs
+        $ui.LstIsoTabs.SelectedItem = @($tabs | Where-Object { $_.Key -eq $script:Settings.IsoTab })[0]
+        $ui.LstIsoTabs.Visibility = if (@($script:IsoRows).Count) { 'Visible' } else { 'Collapsed' }
+    } finally { $script:TabsLoading = $false }
+}
+
+function Set-IsoTab([string]$Key) {
+    <# Shows a tab ('' = All) and remembers it for next time. #>
+    $script:Settings.IsoTab = $Key
+    Update-IsoFilter
+}
+
 function Update-IsoFilter {
+    <# Fills the list: the tab's disc images, under a heading for each folder in the tab (All: under each tab's name
+       first). A search looks in every tab. #>
     $ui = $script:UI
     $q = $ui.TxtSearch.Text.Trim()
     $words = @($q -split '\s+' | Where-Object { $_ })
     $keep = Get-SelectedIso
-    $ui.LstIso.Items.Clear()
+    Update-IsoTabs
+    $tab = [string]$script:Settings.IsoTab
+    $everyTab = $words.Count -gt 0 -or -not $tab
+    $list = New-Object Collections.ObjectModel.ObservableCollection[object]
     foreach ($r in $script:IsoRows) {
-        $hay = "$($r.Name) $($r.Folder)"
+        if (-not $words.Count -and $tab -and $r.Group -ne $tab) { continue }
+        $hay = "$($r.Name) $($r.Folder) $($r.Group)"
         $ok = $true
         foreach ($w in $words) { if ($hay.IndexOf($w, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false; break } }
-        if ($ok) { [void]$ui.LstIso.Items.Add($r) }
+        if ($ok) { $list.Add($r) }
     }
+    $view = [Windows.Data.CollectionViewSource]::GetDefaultView($list)
+    if ($everyTab) {
+        $view.GroupDescriptions.Add((New-Object Windows.Data.PropertyGroupDescription 'Group'))
+        $view.SortDescriptions.Add((New-Object ComponentModel.SortDescription 'Group', 'Ascending'))
+    }
+    # Disc images straight in the tab's folder come first, with no heading.
+    $view.GroupDescriptions.Add((New-Object Windows.Data.PropertyGroupDescription 'Section'))
+    $view.SortDescriptions.Add((New-Object ComponentModel.SortDescription 'Section', 'Ascending'))
+    $view.SortDescriptions.Add((New-Object ComponentModel.SortDescription 'Name', 'Ascending'))
+    $ui.LstIso.ItemsSource = $list
     if ($keep -and $ui.LstIso.Items.Contains($keep)) { $ui.LstIso.SelectedItem = $keep }
     $hasFolder = $script:Settings.IsoFolder -and (Test-Path -LiteralPath $script:Settings.IsoFolder -PathType Container)
     if ($env:BUM_FAKE_ISOS) { $hasFolder = $true }
@@ -2051,11 +2198,12 @@ function Select-IsoPath([string]$Path) {
     $row = @($script:IsoRows | Where-Object { $_.Path -eq $Path })[0]
     if (-not $row) {
         $fi = New-Object IO.FileInfo $Path
-        $row = [pscustomobject]@{ Name = $fi.Name; Path = $fi.FullName; Folder = '(picked)'; Size = [double]$fi.Length; SizeText = Format-Size $fi.Length; TypeText = (Get-CachedTypeText $fi.FullName) }
+        $row = New-IsoRow -Name $fi.Name -Path $fi.FullName -Folder '(picked)' -Size $fi.Length -TypeText (Get-CachedTypeText $fi.FullName)
         $script:PickedRow = $row
         $script:IsoRows = @($row) + @($script:IsoRows)
     }
     $ui.TxtSearch.Text = ''
+    if ($script:Settings.IsoTab -and $script:Settings.IsoTab -ne $row.Group) { $script:Settings.IsoTab = $row.Group }   # show the tab it's in
     Update-IsoFilter
     $ui.LstIso.SelectedItem = $row
     $ui.LstIso.ScrollIntoView($row)
@@ -2239,7 +2387,7 @@ try {
     foreach ($n in 'Logo', 'BtnSettings', 'BtnHelp', 'BtnAbout', 'TxtKeys', 'TxtCounts', 'TxtStatus', 'BtnBrowse', 'TxtSearch', 'TxtFolder', 'IsoInfoPanel', 'TxtIsoHead', 'TxtIsoInfo',
         'LstIso', 'EmptyPanel', 'TxtEmpty', 'BtnChooseFolder', 'BtnRefresh', 'CmbUsb', 'TxtUsbInfo', 'TxtHidden', 'FilesOptions', 'CmbScheme', 'CmbFs', 'TxtLabel', 'TxtWinHead',
         'ChkBypass', 'ChkLocal', 'ChkRaw', 'ChkCheck', 'TxtOptNote', 'ReadyList', 'BtnMake', 'WorkPanel', 'WorkBar', 'TxtWork', 'TxtWorkNote', 'BtnCancel', 'DonePanel',
-        'TxtDoneHead', 'TxtDone', 'BtnEject', 'BtnRemoveIso') { $ui[$n] = $window.FindName($n) }
+        'TxtDoneHead', 'TxtDone', 'BtnEject', 'BtnRemoveIso', 'LstIsoTabs') { $ui[$n] = $window.FindName($n) }
     $script:UI = $ui
     $script:Worker = $null; $script:Probe = $null; $script:IsoRows = @(); $script:Sticks = @(); $script:HiddenCount = 0; $script:PickedRow = $null; $script:RemovedHere = 0
     $script:StatusTimer = New-Object Windows.Threading.DispatcherTimer
@@ -2264,15 +2412,11 @@ try {
             }
         })
     $ui.Logo.Source = Get-AssetImage 'Bootable-USB-Maker.png'
-    # Fit the window to the screen, and the Name column to the list (the other columns keep their widths).
+    # Fit the window to the screen.
     $wa = [Windows.SystemParameters]::WorkArea
     if ($window.Height -gt $wa.Height - 20) { $window.Height = $wa.Height - 20 }
     if ($window.Width -gt $wa.Width - 20) { $window.Width = $wa.Width - 20 }
-    $ui.LstIso.Add_SizeChanged({
-            $cols = $this.View.Columns
-            $other = 0.0; for ($i = 1; $i -lt $cols.Count; $i++) { $other += $cols[$i].Width }
-            $cols[0].Width = [Math]::Max(160, $this.ActualWidth - $other - 34)
-        })
+    $ui.LstIsoTabs.Add_SelectionChanged({ if ($script:TabsLoading -or -not $script:UI.LstIsoTabs.SelectedItem) { return }; Invoke-Safely { Set-IsoTab $script:UI.LstIsoTabs.SelectedItem.Key; Save-AppSetting } })
     # Saved choices
     $ui.CmbScheme.SelectedIndex = if ($script:Settings.Scheme -eq 'MBR') { 1 } else { 0 }
     $ui.CmbFs.SelectedIndex = if ($script:Settings.FileSystem -eq 'NTFS') { 1 } else { 0 }
@@ -2290,7 +2434,7 @@ try {
     $ui.LstIso.Add_PreviewMouseRightButtonDown({
             param($s, $e)
             $d = $e.OriginalSource -as [Windows.DependencyObject]
-            while ($d -and -not ($d -is [Windows.Controls.ListViewItem])) {
+            while ($d -and -not ($d -is [Windows.Controls.ListBoxItem])) {
                 $d = if ($d -is [Windows.Media.Visual]) { [Windows.Media.VisualTreeHelper]::GetParent($d) } else { [Windows.LogicalTreeHelper]::GetParent($d) }
             }
             if ($d) { $d.IsSelected = $true; [void]$d.Focus() }

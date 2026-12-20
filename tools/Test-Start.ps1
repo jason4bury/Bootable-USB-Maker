@@ -116,6 +116,13 @@ Test-Check 'Answer file: answers nothing else (no disk, key, account or language
 $x2 = New-AutoUnattend -BypassChecks $true -LocalAccount $false
 Test-Check 'Answer file: only what is ticked' (([regex]::Matches($x2, '<settings ')).Count -eq 1 -and $x2 -notmatch 'BypassNRO' -and ([xml]$x2))
 
+$r1 = New-IsoRow -Name 'a.iso' -Path 'X:\Discs\a.iso' -Folder '' -Size 1MB -TypeText 'Starts UEFI PCs' -RootName 'Discs'
+Test-Check 'Tabs: straight in the folder goes under its name' ($r1.Group -eq 'Discs' -and $r1.Section -eq '' -and $r1.Info -eq '1 MB  ·  Starts UEFI PCs') "$($r1.Group) [$($r1.Info)]"
+$r2 = New-IsoRow -Name 'b.iso' -Path 'X:\Discs\Linux\Example\Server\26.04\b.iso' -Folder 'Linux\Example\Server\26.04' -Size 2GB -TypeText '' -RootName 'Discs'
+Test-Check 'Tabs: tab, heading and deeper folders' ($r2.Group -eq 'Linux' -and $r2.Section -eq 'Example' -and $r2.Sub -eq 'Server\26.04') "$($r2.Group) / $($r2.Section) / $($r2.Sub)"
+$r3 = New-IsoRow -Name 'c.iso' -Path 'Y:\Other\c.iso' -Folder '(picked)' -Size 1MB -TypeText ''
+Test-Check 'Tabs: Browse-picked image has its own tab' ($r3.Group -eq 'Picked with Browse') $r3.Group
+
 $isoDir = $script:Settings.IsoFolder
 Test-Check 'Hybrid image found' (Test-HybridIso (Join-Path $isoDir 'Test Hybrid.iso'))
 Test-Check 'Plain image is not hybrid' (-not (Test-HybridIso (Join-Path $isoDir 'Test Linux.iso')))
@@ -311,6 +318,43 @@ $t.Add_Tick({
                     Remove-Item -LiteralPath $script:TestOutside -Force
                 }
                 30 {
+                    # Tabs and headings, like ISO Library: copies of made-up images in folders inside the disc-image folder.
+                    $script:TestSubLinux = Join-Path $script:Settings.IsoFolder 'Linux\Example Linux\26.04'
+                    $script:TestSubWin = Join-Path $script:Settings.IsoFolder 'Windows'
+                    New-Item -ItemType Directory -Path $script:TestSubLinux, $script:TestSubWin -Force | Out-Null
+                    Copy-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Test Linux.iso') -Destination (Join-Path $script:TestSubLinux 'Example Linux copy.iso') -Force
+                    Copy-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Test Hybrid.iso') -Destination (Join-Path $script:Settings.IsoFolder 'Linux\Loose Linux copy.iso') -Force
+                    Copy-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Test Windows.iso') -Destination (Join-Path $script:TestSubWin 'Windows copy.iso') -Force
+                    Update-IsoList
+                    $names = @($ui.LstIsoTabs.Items | ForEach-Object Name)
+                    Test-Check 'Tabs: All, then a tab for each folder' (($names -join ',') -eq 'All,ISOs,Linux,Windows') ($names -join ',')
+                    Test-Check 'Tabs: counts' ((@($ui.LstIsoTabs.Items | ForEach-Object Count) -join ',') -eq '7,4,2,1') (@($ui.LstIsoTabs.Items | ForEach-Object Count) -join ',')
+                    Test-Check 'All: every image, grouped by tab' ($ui.LstIso.Items.Count -eq 7 -and $ui.LstIso.Items.Groups.Count -eq 3) "$($ui.LstIso.Items.Count) in $($ui.LstIso.Items.Groups.Count) groups"
+                    $ui.LstIsoTabs.SelectedItem = @($ui.LstIsoTabs.Items | Where-Object Name -EQ 'Linux')[0]
+                    $secs = @($ui.LstIso.Items.Groups | ForEach-Object Name)
+                    Test-Check 'Linux tab: only its images' ($ui.LstIso.Items.Count -eq 2 -and @($ui.LstIso.Items | Where-Object Group -NE 'Linux').Count -eq 0) "$($ui.LstIso.Items.Count)"
+                    Test-Check 'Linux tab: loose image first, then a heading per folder' (($secs -join '|') -eq '|Example Linux') ($secs -join '|')
+                    Test-Check 'Deeper folders shown on the row' (@($ui.LstIso.Items | Where-Object Name -EQ 'Example Linux copy.iso')[0].Info -like '*26.04') @($ui.LstIso.Items | Where-Object Name -EQ 'Example Linux copy.iso')[0].Info
+                    Test-Check 'Tab remembered' ((Get-AppSetting).IsoTab -eq 'Linux') (Get-AppSetting).IsoTab
+                    Test-Check 'Counts name the tab' ($ui.TxtCounts.Text -like '2 in Linux, 7 disc images in all*') $ui.TxtCounts.Text
+                    Save-TestShot 'test-tab.png'
+                    $ui.TxtSearch.Text = 'windows'
+                    Test-Check 'Search looks in every tab' ($ui.LstIso.Items.Count -eq 2 -and $ui.TxtCounts.Text -like '2 of 7 disc images match*') "$($ui.LstIso.Items.Count) $($ui.TxtCounts.Text)"
+                    $ui.TxtSearch.Clear()
+                    Test-Check 'Clearing the search goes back to the tab' ($ui.LstIso.Items.Count -eq 2)
+                    # Browse to an image in another tab: its tab is shown.
+                    Select-IsoPath (@($script:IsoRows | Where-Object Name -EQ 'Windows copy.iso')[0]).Path   # the path as the folder walk gives it (Browse gives the long form too)
+                    Test-Check 'Browse shows the image''s tab' ($script:Settings.IsoTab -eq 'Windows' -and (Get-SelectedIso).Name -eq 'Windows copy.iso') "$($script:Settings.IsoTab) [$(Join-Path $script:TestSubWin 'Windows copy.iso')] [$((@($script:IsoRows | Where-Object Name -EQ 'Windows copy.iso')[0]).Path)]"
+                    # A Remove that empties a tab takes the tab away and goes back to All.
+                    Remove-IsoFromList
+                    Test-Check 'Emptied tab goes, back to All' (-not $script:Settings.IsoTab -and -not (@($ui.LstIsoTabs.Items | ForEach-Object Name) -contains 'Windows')) (@($ui.LstIsoTabs.Items | ForEach-Object Name) -join ',')
+                    Restore-IsoToList
+                    Remove-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Linux'), $script:TestSubWin -Recurse -Force
+                    $script:Settings.IsoTab = ''
+                    Update-IsoList
+                    Test-Check 'Back to the four images' (@($script:IsoRows).Count -eq 4 -and $ui.LstIsoTabs.Items.Count -eq 2) "$(@($script:IsoRows).Count)"
+                }
+                32 {
                     [void](Select-TestIso 'Test Linux.iso')
                     Save-TestShot 'test-main.png'
                     Test-Check 'Title shows the version' ($script:Window.Title -eq "Bootable USB Maker v$script:AppVersion") $script:Window.Title
@@ -326,3 +370,4 @@ $t.Add_Tick({
         }
     })
 $t.Start()
+
