@@ -21,5 +21,6 @@ First release.
 - Raw disk image (dd mode) for hybrid images.
 - Check the stick afterwards against the image.
 - Fast copy: 16 MB pieces, the next one read from the image while the stick writes the last, and 32 KB FAT32 blocks on sticks of 8 GB or more; the log notes the speed.
+- Progress updates never stop the job: if the window is reading the progress file at that moment, the update tries again or waits for the next one.
 - Progress with the current file, Cancel, Eject, and a daily log in `%APPDATA%\Bootable USB Maker\logs`.
 - Settings (disc-image folder, disc images taken off the list, bigger USB drives, look), Help, About, Light/Dark/Windows look, keys (Ctrl+M, F5, Ctrl+F, Delete, F1).

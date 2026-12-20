@@ -76,6 +76,32 @@ function Format-Size([double]$Bytes) {
     return '{0:N0} KB' -f ([Math]::Max(1.0, $Bytes / 1KB))
 }
 
+function Write-StatusFile {
+    <# The worker's progress for the window: written to a .tmp file, then swapped in. The window reads it every
+       400 ms, so the swap can meet the file open for a moment ("Cannot create a file when that file already
+       exists"): try again a few times. A progress update that still can't be written is skipped (the next one
+       follows in under a second); the last one (-MustWrite) keeps trying for a few seconds, then gives up loudly. #>
+    param([string]$Path, [string]$Json, [switch]$MustWrite)
+    $tmp = "$Path.tmp"
+    $tries = if ($MustWrite) { 60 } else { 5 }
+    for ($i = 1; $i -le $tries; $i++) {
+        try {
+            [IO.File]::WriteAllText($tmp, $Json, (New-Object Text.UTF8Encoding $false))
+            if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) } else { [IO.File]::Move($tmp, $Path) }
+            return $true
+        } catch {
+            if ($i -eq $tries) { if ($MustWrite) { throw }; return $false }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+}
+
+function Read-StatusFile([string]$Path) {
+    <# Reads the progress file without locking it, so the worker can always swap in the next one. #>
+    $fs = New-Object IO.FileStream $Path, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try { return (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
+}
+
 function Add-CopierType {
     <# BumWorker.Copier copies one file in big pieces, reading the next piece while the last one is written,
        so the stick never waits for the disc image. #>
@@ -350,9 +376,7 @@ function Invoke-UsbWorker {
     }
     function Set-WorkStatus([string]$Step, [double]$Percent, [string]$Text, [string]$Problem = '', [switch]$Done, [string]$Letter = '', [string]$Note = '') {
         $o = [ordered]@{ Step = $Step; Percent = [Math]::Round($Percent, 1); Text = $Text; Problem = $Problem; Done = [bool]$Done; Letter = $Letter; Note = $Note; Time = (Get-Date).ToString('o') }
-        $tmp = "$statusPath.tmp"
-        [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $o), (New-Object Text.UTF8Encoding $false))
-        Move-Item -LiteralPath $tmp -Destination $statusPath -Force
+        Write-StatusFile -Path $statusPath -Json (ConvertTo-Json -InputObject $o) -MustWrite:($Done -or $Problem)
     }
     function Test-Cancel { if (Test-Path -LiteralPath $cancelPath) { throw [OperationCanceledException]::new('Stopped. The stick is only partly made: make it again before you use it.') } }
     function Get-Letter($Partition) {
@@ -2406,7 +2430,7 @@ function Update-Worker {
     $ui = $script:UI
     $st = $null
     if (Test-Path -LiteralPath $w.StatusPath) {
-        try { $st = [IO.File]::ReadAllText($w.StatusPath) | ConvertFrom-Json } catch { $st = $null }
+        try { $st = Read-StatusFile $w.StatusPath | ConvertFrom-Json } catch { $st = $null }
     }
     if ($st -and -not $st.Done) { $ui.WorkBar.Value = [double]$st.Percent; $ui.TxtWork.Text = $st.Text; $ui.TxtWork.ToolTip = $st.Text; $ui.TxtWorkNote.Text = $st.Note; return }
     $ended = try { $w.Process.HasExited } catch { $false }

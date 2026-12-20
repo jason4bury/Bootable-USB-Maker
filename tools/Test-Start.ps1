@@ -145,6 +145,27 @@ try {
 } finally { if ($script:IsoMountedHere) { Dismount-DiskImage -ImagePath $probeIso | Out-Null } }
 Test-Check 'Image closed again' (-not (Get-DiskImage -ImagePath $probeIso).Attached)
 
+# The progress file: the worker swaps in a new one while the window may be reading it (the 10:50 failure on a real stick).
+$sp = Join-Path $script:DataDir 'status-test.json'
+[void](Write-StatusFile -Path $sp -Json '{"Step":"One"}')
+$rd = New-Object IO.FileStream $sp, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+if (-not ('BumTest.Later' -as [type])) { Add-Type -TypeDefinition 'namespace BumTest { public static class Later { public static void Close(System.IDisposable d, int ms) { new System.Threading.Thread(() => { System.Threading.Thread.Sleep(ms); d.Dispose(); }).Start(); } } }' }
+[BumTest.Later]::Close($rd, 100)   # the window finishes reading after 0.1 s
+Test-Check 'Status: swapped in once the window has read it' ((Write-StatusFile -Path $sp -Json '{"Step":"Two"}') -and (Read-StatusFile $sp) -like '*Two*') (Read-StatusFile $sp)
+$rd.Dispose()
+$lock = [IO.File]::Open($sp, 'Open', 'Read', 'Read')   # how the old window read it: blocks the swap
+try {
+    $threw = $false; $ok = $null
+    try { $ok = Write-StatusFile -Path $sp -Json '{"Step":"Three"}' } catch { $threw = $true }
+    Test-Check 'Status: a blocked progress update is skipped, not fatal' (-not $threw -and $ok -eq $false)
+} finally { $lock.Dispose() }
+$lock = [IO.File]::Open($sp, 'Open', 'Read', 'Read')
+[BumTest.Later]::Close($lock, 400)   # let go after 0.4 s
+$threw = $false
+try { [void](Write-StatusFile -Path $sp -Json '{"Step":"Done"}' -MustWrite) } catch { $threw = $true }
+Test-Check 'Status: the last update waits until it can be written' (-not $threw -and (Read-StatusFile $sp) -like '*Done*') (Read-StatusFile $sp)
+Remove-Item -LiteralPath $sp, "$sp.tmp" -Force -ErrorAction SilentlyContinue
+
 $isoDir = $script:Settings.IsoFolder
 Test-Check 'Hybrid image found' (Test-HybridIso (Join-Path $isoDir 'Test Hybrid.iso'))
 Test-Check 'Plain image is not hybrid' (-not (Test-HybridIso (Join-Path $isoDir 'Test Linux.iso')))
