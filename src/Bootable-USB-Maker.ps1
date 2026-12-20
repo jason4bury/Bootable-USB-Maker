@@ -73,9 +73,22 @@ function Format-Size([double]$Bytes) {
     if ($Bytes -ge 1TB) { return '{0:N1} TB' -f ($Bytes / 1TB) }
     if ($Bytes -ge 1GB) { return '{0:N1} GB' -f ($Bytes / 1GB) }
     if ($Bytes -ge 1MB) { return '{0:N0} MB' -f ($Bytes / 1MB) }
-    return '{0:N0} KB' -f ([Math]::Max(1, $Bytes / 1KB))
+    return '{0:N0} KB' -f ([Math]::Max(1.0, $Bytes / 1KB))
 }
 
+function Get-StepPercent([double]$From, [double]$To, [double]$Done, [double]$Total) {
+    <# Where the progress bar is during a step that runs from From% to To%. Doubles throughout: sizes go far past 2 GB. #>
+    if ($Total -le 0) { return $From }
+    return $From + ($To - $From) * [Math]::Min(1.0, [Math]::Max(0.0, $Done / $Total))
+}
+
+function Get-TimeLeft([double]$Done, [double]$Total, [double]$Seconds) {
+    <# "about 7 minutes left", from how fast it has gone so far. #>
+    $rate = $Done / [Math]::Max(1.0, $Seconds)
+    $left = ($Total - $Done) / [Math]::Max(1.0, $rate)
+    if ($left -ge 90) { return 'about {0} minutes left' -f [Math]::Ceiling($left / 60.0) }
+    return 'under 2 minutes left'
+}
 function Get-DiskFacts {
     <# What makes a disk off-limits: the disk Windows runs from, disks holding a page file, and each disk's media type. #>
     $windows = @(); $page = @(); $media = @{}
@@ -148,6 +161,29 @@ function Get-WorkerRefusal {
     if ($why) { return "That drive isn't a USB stick this app may wipe ($why). Nothing was wiped." }
     if ($ChosenId -and $Disk.UniqueId -ne $ChosenId) { return 'The USB stick list has changed since you chose it (a stick was taken out or put in). Nothing was wiped. Choose the stick again.' }
     return ''
+}
+
+function Open-IsoRoot {
+    <# Opens a disc image read only and returns the folder to read it from. Without -WithLetter it gets no drive
+       letter (the \\?\Volume{...}\ path is used), so Explorer and virus checkers don't announce a new drive.
+       An image that's already open is used as it is. $script:IsoMountedHere says whether to close it afterwards. #>
+    param([string]$Path, [switch]$WithLetter)
+    $script:IsoMountedHere = $false
+    $img = Get-DiskImage -ImagePath $Path
+    if (-not $img.Attached) {
+        $m = @{ ImagePath = $Path; StorageType = 'ISO'; Access = 'ReadOnly'; PassThru = $true }
+        if (-not $WithLetter) { $m.NoDriveLetter = $true }
+        $img = Mount-DiskImage @m
+        $script:IsoMountedHere = $true
+    }
+    for ($i = 0; $i -lt 40; $i++) {
+        $v = Get-Volume -DiskImage $img -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($v -and $v.DriveLetter) { return "$($v.DriveLetter):\" }
+        if ($v -and $v.Path -and -not $WithLetter) { return [string]$v.Path }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($script:IsoMountedHere) { try { Dismount-DiskImage -ImagePath $Path | Out-Null } catch { Write-Verbose 'already closed' }; $script:IsoMountedHere = $false }
+    throw "Windows opened the disc image but it couldn't be read."
 }
 
 function Get-IsoLayout {
@@ -382,8 +418,8 @@ namespace BumWorker {
                     $pos += $r; $done += $r
                     if ($tick.ElapsedMilliseconds -ge 500) {
                         $tick.Restart(); Test-Cancel
-                        $rate = $done / [Math]::Max(1, $start.Elapsed.TotalSeconds)
-                        Set-WorkStatus 'Write' (5 + 80 * $done / $isoLen) ('Writing the image: {0} of {1}, {2} MB/s' -f (Format-Size $done), (Format-Size $isoLen), [Math]::Round($rate / 1MB, 1))
+                        $rate = $done / [Math]::Max(1.0, $start.Elapsed.TotalSeconds)
+                        Set-WorkStatus 'Write' (Get-StepPercent 5 85 $done $isoLen) ('Writing the image: {0} of {1}, {2} MB/s' -f (Format-Size $done), (Format-Size $isoLen), [Math]::Round($rate / 1MB, 1))
                     }
                 }
                 [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
@@ -407,7 +443,7 @@ namespace BumWorker {
                         $use = [int][Math]::Min([long]$got, $left)
                         [void]$sha2.TransformBlock($buf, 0, $use, $null, 0)
                         $left -= $use; $read += $use
-                        if ($tick.ElapsedMilliseconds -ge 500) { $tick.Restart(); Test-Cancel; Set-WorkStatus 'Check' (86 + 12 * $read / $isoLen) ('Checking: {0} of {1}' -f (Format-Size $read), (Format-Size $isoLen)) }
+                        if ($tick.ElapsedMilliseconds -ge 500) { $tick.Restart(); Test-Cancel; Set-WorkStatus 'Check' (Get-StepPercent 86 98 $read $isoLen) ('Checking: {0} of {1}' -f (Format-Size $read), (Format-Size $isoLen)) }
                     }
                     [void]$sha2.TransformFinalBlock((New-Object byte[] 0), 0, 0)
                 } finally { $rd.Dispose() }
@@ -429,16 +465,18 @@ namespace BumWorker {
         #  Files: open the image, check it fits, wipe, partition, format, copy.
         # ----------------------------------------------------------------------
         Set-WorkStatus 'Iso' 1 'Opening the disc image...'
-        $img = Get-DiskImage -ImagePath $iso
-        if (-not $img.Attached) { $img = Mount-DiskImage -ImagePath $iso -StorageType ISO -Access ReadOnly -PassThru; $mountedHere = $true }
-        $src = $null
-        for ($i = 0; $i -lt 40 -and -not $src; $i++) {
-            $v = Get-Volume -DiskImage $img -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($v -and $v.DriveLetter) { $src = "$($v.DriveLetter):\" } else { Start-Sleep -Milliseconds 250 }
-        }
-        if (-not $src) { throw "Windows opened the disc image but didn't give it a drive letter, so it can't be read." }
+        # Opened without a drive letter (read through its \\?\Volume{...}\ path), so Explorer and virus checkers
+        # don't pop up a "new drive" notice for it.
+        $src = Open-IsoRoot $iso
+        $mountedHere = $script:IsoMountedHere
         $layout = Get-IsoLayout -Root $src -Fat32Limit $fat32Limit
-        Write-WorkLog ("Image: {0}, {1} files, {2}, Windows image {3} ({4})" -f $layout.Kind, $layout.Files, (Format-Size $layout.Total), $layout.Wim, (Format-Size $layout.WimSize))
+        if ($job.FileSystem -eq 'FAT32' -and $layout.Wim -eq 'sources\install.wim' -and $layout.WimSize -gt $fat32Limit -and $src.StartsWith('\\?\')) {
+            # DISM splits install.wim from a drive letter, so this one case opens it again with a letter.
+            if ($mountedHere) { Dismount-DiskImage -ImagePath $iso | Out-Null }
+            $src = Open-IsoRoot $iso -WithLetter
+            $mountedHere = $script:IsoMountedHere
+        }
+        Write-WorkLog ("Image: {0}, {1} files, {2}{3}, read from {4}" -f $layout.Kind, $layout.Files, (Format-Size $layout.Total), $(if ($layout.Wim) { ", Windows image $($layout.Wim) ($(Format-Size $layout.WimSize))" } else { '' }), $(if ($src.StartsWith('\\?\')) { 'the image (no drive letter)' } else { $src }))
         $fat = $job.FileSystem -eq 'FAT32'
         $split = $fat -and $layout.Wim -eq 'sources\install.wim' -and $layout.WimSize -gt $fat32Limit
         if ($fat) {
@@ -511,10 +549,8 @@ namespace BumWorker {
                         if ($tick.ElapsedMilliseconds -ge 400) {
                             $tick.Restart()
                             Test-Cancel
-                            $rate = $done / [Math]::Max(1, $start.Elapsed.TotalSeconds)
-                            $left = ($total - $done) / [Math]::Max(1, $rate)
-                            $when = if ($left -ge 90) { 'about {0} minutes left' -f [Math]::Ceiling($left / 60) } else { 'under 2 minutes left' }
-                            Set-WorkStatus 'Copy' (7 + ($copyEnd - 7) * $done / [Math]::Max(1, $total)) ('Copying {0} (file {1} of {2})' -f $rel, $count, $files.Count) -Note ('{0} of {1}, {2}' -f (Format-Size $done), (Format-Size $total), $when)
+                            $when = Get-TimeLeft $done $total $start.Elapsed.TotalSeconds
+                            Set-WorkStatus 'Copy' (Get-StepPercent 7 $copyEnd $done $total) ('Copying {0} (file {1} of {2})' -f $rel, $count, $files.Count) -Note ('{0} of {1}, {2}' -f (Format-Size $done), (Format-Size $total), $when)
                         }
                     }
                 } finally { $out.Dispose() }
@@ -536,7 +572,7 @@ namespace BumWorker {
             while (-not $p.WaitForExit(500)) {
                 if (Test-Path -LiteralPath $cancelPath) { try { $p.Kill() } catch { Write-WorkLog 'DISM already gone' }; Test-Cancel }
                 $made = [double]((Get-ChildItem -LiteralPath (Join-Path $dest 'sources') -Filter 'install*.swm' -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
-                Set-WorkStatus 'Split' (70 + 20 * [Math]::Min(1, $made / [Math]::Max(1, $layout.WimSize))) 'Splitting install.wim so it fits on FAT32...' -Note ('{0} of {1}' -f (Format-Size $made), (Format-Size $layout.WimSize))
+                Set-WorkStatus 'Split' (Get-StepPercent 70 90 $made $layout.WimSize) 'Splitting install.wim so it fits on FAT32...' -Note ('{0} of {1}' -f (Format-Size $made), (Format-Size $layout.WimSize))
             }
             if ($p.ExitCode -ne 0) { throw "DISM couldn't split install.wim (code $($p.ExitCode)). Its log is $dismLog. Choose NTFS instead." }
             $parts = @(Get-ChildItem -LiteralPath (Join-Path $dest 'sources') -Filter 'install*.swm' -File)
@@ -582,7 +618,7 @@ namespace BumWorker {
                 if (-not (Test-Path -LiteralPath $to -PathType Leaf) -or (Get-Item -LiteralPath $to -Force).Length -ne $f.Length) { $bad += $rel; continue }
                 if ((Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash) { $bad += $rel }
                 $checked += $f.Length
-                if ($tick.ElapsedMilliseconds -ge 400) { $tick.Restart(); Test-Cancel; Set-WorkStatus 'Check' (93 + 6 * $checked / [Math]::Max(1, $total)) "Checking $rel" -Note ('{0} of {1}' -f (Format-Size $checked), (Format-Size $total)) }
+                if ($tick.ElapsedMilliseconds -ge 400) { $tick.Restart(); Test-Cancel; Set-WorkStatus 'Check' (Get-StepPercent 93 99 $checked $total) "Checking $rel" -Note ('{0} of {1}' -f (Format-Size $checked), (Format-Size $total)) }
             }
             if ($split -and -not (Test-Path -LiteralPath (Join-Path $dest 'sources\install.swm'))) { $bad += 'sources\install.swm' }
             if ($bad.Count) {
@@ -1122,6 +1158,18 @@ $script:Styles = @'
     <Style TargetType="ListBox">
       <Setter Property="Background" Value="{Field}"/><Setter Property="Foreground" Value="{Ink}"/><Setter Property="BorderBrush" Value="{Line}"/><Setter Property="BorderThickness" Value="1"/>
       <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <!-- Own template: Windows' own one turns a switched-off list white, even in the dark look. -->
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="1" SnapsToDevicePixels="True">
+          <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                        HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+            <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+          </ScrollViewer>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.55"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="{Ink}"/><Setter Property="Cursor" Value="Hand"/>
@@ -1638,14 +1686,16 @@ $script:ProbeScript = {
         $ErrorActionPreference = 'Stop'
         $Job.Hybrid = Test-HybridIso -Path $Path
         $already = (Get-DiskImage -ImagePath $Path).Attached
-        $img = if ($already) { Get-DiskImage -ImagePath $Path } else { Mount-DiskImage -ImagePath $Path -StorageType ISO -Access ReadOnly -PassThru }
+        # No drive letter: read through the volume's \\?\Volume{...}\ path, so Explorer and virus checkers stay quiet.
+        $img = if ($already) { Get-DiskImage -ImagePath $Path } else { Mount-DiskImage -ImagePath $Path -StorageType ISO -Access ReadOnly -NoDriveLetter -PassThru }
         try {
             $root = $null
             for ($i = 0; $i -lt 40 -and -not $root; $i++) {
                 $v = Get-Volume -DiskImage $img -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($v -and $v.DriveLetter) { $root = "$($v.DriveLetter):\"; $Job.Label = [string]$v.FileSystemLabel } else { Start-Sleep -Milliseconds 250 }
+                if ($v -and $v.DriveLetter) { $root = "$($v.DriveLetter):\" } elseif ($v -and $v.Path) { $root = [string]$v.Path }
+                if ($root) { $Job.Label = [string]$v.FileSystemLabel } else { Start-Sleep -Milliseconds 250 }
             }
-            if (-not $root) { throw "Windows opened it but gave it no drive letter." }
+            if (-not $root) { throw "Windows opened it but it couldn't be read." }
             $Job.Layout = Get-IsoLayout -Root $root
         } finally { if (-not $already) { Dismount-DiskImage -ImagePath $Path | Out-Null } }
     } catch { $Job.Problem = $_.Exception.Message }

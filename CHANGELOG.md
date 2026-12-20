@@ -12,7 +12,7 @@ First release.
 ### Added
 - Disc-image list laid out like ISO Library: every `.iso` in the chosen folder and the folders inside it, with a tab for each folder (plus All), a heading for each folder inside a tab, size and what it is on each row, the last tab remembered, a search box with Clear that looks in every tab, and Browse for any `.iso`.
 - Remove from list (right-click, the button under the list, or Delete): takes a disc image off the list without touching the file. Remembered in settings; Settings shows them and puts them back, and Browse to one puts it back too.
-- Opens each picked image read only to tell a Windows installer, a UEFI-bootable image, a BIOS-only image and a hybrid image apart.
+- Opens each picked image read only and without a drive letter (so no new-drive pop-ups), to tell a Windows installer, a UEFI-bootable image, a BIOS-only image and a hybrid image apart.
 - USB stick list: only removable or external USB drives that aren't the Windows, boot or page-file disk, 256 GB or smaller unless Settings allows bigger. A grey line says how many drives were left out and why. Updates by itself when a stick goes in or out.
 - Type the stick's drive letter to confirm; the elevated part checks the stick again before wiping.
 - GPT (UEFI) or MBR (BIOS and UEFI), FAT32 or NTFS, name on the stick.

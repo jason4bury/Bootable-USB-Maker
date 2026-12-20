@@ -123,6 +123,27 @@ Test-Check 'Tabs: tab, heading and deeper folders' ($r2.Group -eq 'Linux' -and $
 $r3 = New-IsoRow -Name 'c.iso' -Path 'Y:\Other\c.iso' -Folder '(picked)' -Size 1MB -TypeText ''
 Test-Check 'Tabs: Browse-picked image has its own tab' ($r3.Group -eq 'Picked with Browse') $r3.Group
 
+# Sizes past 2 GB (the 6.0 GB Ubuntu image that stopped the first real run, and 20 GB) through the progress maths.
+foreach ($big in 6474467613, 20GB) {
+    $pc = Get-StepPercent 7 90 ($big / 2) $big
+    Test-Check "Progress: half of $(Format-Size $big) is half way" ([Math]::Abs($pc - 48.5) -lt 0.01) "$pc"
+    Test-Check "Progress: all of $(Format-Size $big) ends the step" ((Get-StepPercent 7 90 $big $big) -eq 90)
+    Test-Check "Progress: raw write of $(Format-Size $big)" ([Math]::Abs((Get-StepPercent 5 85 ($big * 0.25) $big) - 25) -lt 0.01)
+    Test-Check "Time left for $(Format-Size $big)" ((Get-TimeLeft ($big / 4) $big 60) -eq 'about 3 minutes left') (Get-TimeLeft ($big / 4) $big 60)
+}
+Test-Check 'Progress: nothing to copy' ((Get-StepPercent 7 90 0 0) -eq 7)
+Test-Check 'Size text past 4 GB' ((Format-Size 6474467613) -eq '6.0 GB') (Format-Size 6474467613)
+
+# Disc images are opened without a drive letter, so Explorer and virus checkers don't announce a new drive.
+$probeIso = (Get-Item -LiteralPath (Join-Path $script:Settings.IsoFolder 'Test Linux.iso')).FullName
+$root = Open-IsoRoot $probeIso
+try {
+    $vol = Get-Volume -DiskImage (Get-DiskImage -ImagePath $probeIso) | Select-Object -First 1
+    Test-Check 'Image opened without a drive letter' ($root -like '\\?\Volume*' -and -not $vol.DriveLetter) $root
+    Test-Check 'Image readable without a letter' ((Get-IsoLayout -Root $root).Kind -eq 'Uefi')
+} finally { if ($script:IsoMountedHere) { Dismount-DiskImage -ImagePath $probeIso | Out-Null } }
+Test-Check 'Image closed again' (-not (Get-DiskImage -ImagePath $probeIso).Attached)
+
 $isoDir = $script:Settings.IsoFolder
 Test-Check 'Hybrid image found' (Test-HybridIso (Join-Path $isoDir 'Test Hybrid.iso'))
 Test-Check 'Plain image is not hybrid' (-not (Test-HybridIso (Join-Path $isoDir 'Test Linux.iso')))
@@ -220,6 +241,8 @@ $t.Add_Tick({
                     Test-Check 'Make: worker started with -UsbJob' ($script:TestLaunched -contains '-UsbJob' -and -not ($script:TestLaunched -contains '-TestVhd')) ($script:TestLaunched -join ' ')
                     Test-Check 'Make: job names the stick' ($job.DiskNumber -eq 7 -and $job.DiskId -eq 'FAKE-STICK' -and $job.MaxBytes -eq 256GB) "$($job.DiskNumber) $($job.DiskId)"
                     Test-Check 'Make: job options' ($job.Mode -eq 'Files' -and $job.Scheme -eq 'GPT' -and $job.FileSystem -eq 'FAT32' -and $job.Label -eq 'TEST_LINUX' -and $job.Check -and -not $job.BypassChecks) "$($job.Mode) $($job.Scheme) $($job.FileSystem) $($job.Label)"
+                    $bd = $ui.LstIso.Template.FindName('Bd', $ui.LstIso)
+                    Test-Check 'Switched-off list keeps its colour (no white)' (-not $ui.LstIso.IsEnabled -and $bd.Background.ToString() -eq (Get-Brush 'Field').ToString() -and $bd.Opacity -lt 1) "$($bd.Background) $($bd.Opacity)"
                     Test-Check 'Make: buttons off while working' (-not $ui.BtnMake.IsEnabled -and -not $ui.CmbUsb.IsEnabled -and $ui.WorkPanel.Visibility -eq 'Visible')
                     $o = @{ Step = 'Copy'; Percent = 42.5; Text = 'Copying casper\filesystem.squashfs (file 3 of 5)'; Note = '1.2 MB of 2.4 MB'; Done = $false; Problem = ''; Letter = '' }
                     [IO.File]::WriteAllText((Join-Path $script:DataDir 'Work\status.json'), (ConvertTo-Json $o))
