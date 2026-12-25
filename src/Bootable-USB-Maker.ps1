@@ -51,7 +51,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Bootable USB Maker v<version>".
 $script:AppName     = 'Bootable USB Maker'
-$script:AppVersion  = '1.00'
+$script:AppVersion  = '1.01'
 $script:Description = 'PowerShell/WPF tool for making bootable USB sticks from ISO disc images'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Bootable-USB-Maker'
@@ -1459,7 +1459,8 @@ Bootable USB Maker turns a disc image (an .iso file) into a USB stick a PC can s
 The list shows every .iso file in your disc-image folder and the folders inside it, with its size and what it is. Choose the folder in Settings (the first time, the list offers a Choose folder button).
 Tabs, like ISO Library: each folder in your disc-image folder has a tab of its own (a Linux folder gives a Linux tab, with the folders inside it included), and All shows every tab. Inside a tab, each folder under the tab's folder gets a heading (the Linux tab shows Arch, Ubuntu and so on), with any images straight in the tab's folder first. Images straight in your disc-image folder are under that folder's own name, and ones picked with Browse under Picked with Browse. The app remembers the tab you last used.
 Type in the search box to find one: the search looks in every tab, by name or folder. Or press Browse to pick an .iso from anywhere else.
-To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start. Settings shows the ones taken off and puts them back (Browse to one puts it back too).
+To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start. Settings shows the ones taken off and puts them back (Browse to one puts it back too): pick one and press Put back on the list, or press Put them all back, then Save.
+To see where a disc image is, right-click it and choose Show the file in its folder: Explorer opens with the file picked.
 When you pick one, the app opens it read only for a moment to see what it is:
 Windows installer: has sources\install.wim (or .esd). Starts UEFI PCs, and older BIOS PCs too with the MBR choice.
 Starts UEFI PCs: has an EFI\BOOT folder, like nearly all Linux images. Copying its files makes a stick that starts UEFI PCs.
@@ -1478,7 +1479,7 @@ Write as a raw disk image (dd mode): for hybrid images only. The image is writte
 Check the stick afterwards: reads every file back from the stick and compares it with the image. It takes a few minutes longer and catches a failing stick.
 
 MAKING THE STICK
-Press Make USB stick (Ctrl+M). The app names the stick and asks you to type its drive letter, so the wrong stick is never wiped by mistake. Windows then asks for admin once (wiping a stick needs it). The elevated part looks at the stick again before it wipes anything, and stops if it isn't a USB stick that may be wiped. Cancel stops it part-way; the stick is then only partly made, so make it again before you use it. When it's done, Eject makes it safe to take out.
+Press Make USB stick (Ctrl+M). The app names the stick and asks you to type its drive letter, so the wrong stick is never wiped by mistake. Windows then asks for admin once (wiping a stick needs it). The elevated part looks at the stick again before it wipes anything, and stops if it isn't a USB stick that may be wiped. Cancel stops it part-way; the stick is then only partly made, so make it again before you use it. When it's done, press Eject the stick to make it safe to take out.
 
 STARTING A PC FROM THE STICK
 Plug the stick in and switch the PC on, pressing its boot menu key (often F12, F11, F9, F8 or Esc). Choose the USB stick, which may say UEFI. Windows and many Linux images start with Secure Boot on.
@@ -1491,7 +1492,7 @@ Delete   take the picked disc image off the list (the file stays)
 F1       this help
 
 WHERE YOUR SETTINGS ARE KEPT
-On this PC in %APPDATA%\Bootable USB Maker: settings.json (your disc-image folder, choices and the disc images taken off the list) and a logs folder with a log for each day, which says what was wiped and written. About shows the full path. Nothing is sent anywhere.
+On this PC in %APPDATA%\Bootable USB Maker: settings.json (your disc-image folder, choices and the disc images taken off the list) and a logs folder with a log for each day, which says what was wiped and written. About shows the full path, and Open the logs folder in Settings opens it. Nothing is sent anywhere.
 '@
 
 function Show-Help {

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.01] - 2026-12-25
+
+### Changed
+- **Help** now names every button: Eject the stick, Open the logs folder, Put back on the list, Put them all back and Show the file in its folder.
+
 ## [1.00] - 2026-12-20
 First release.
 
