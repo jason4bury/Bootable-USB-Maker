@@ -51,7 +51,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Bootable USB Maker v<version>".
 $script:AppName     = 'Bootable USB Maker'
-$script:AppVersion  = '1.01'
+$script:AppVersion  = '1.02'
 $script:Description = 'PowerShell/WPF tool for making bootable USB sticks from ISO disc images'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Bootable-USB-Maker'
@@ -133,7 +133,7 @@ namespace BumWorker {
             return n;
         }
         public void Dispose() {
-            if (pending != null) { try { src.EndRead(pending); } catch { } pending = null; }
+            if (pending != null) { try { src.EndRead(pending); } catch { /* closing anyway: a failed read no longer matters */ } pending = null; }
             src.Dispose(); dst.Dispose();
         }
     }
@@ -288,7 +288,7 @@ function Test-HybridIso {
         if ($b[510] -ne 0x55 -or $b[511] -ne 0xAA) { return $false }
         for ($i = 0; $i -lt 4; $i++) { if ($b[446 + 16 * $i + 4] -ne 0) { return $true } }
         return $false
-    } catch { return $false }
+    } catch { return $false }   # an image that can't be read is treated as not hybrid
 }
 
 function Get-SafeLabel {
@@ -978,7 +978,7 @@ function Test-DarkLook {
         'Dark' { return $true }
         'System' {
             try { return ([int](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0) }
-            catch { return $false }
+            catch { return $false }   # no Windows look setting to read: use the light look
         }
         default { return $false }
     }
@@ -1735,7 +1735,7 @@ function Get-IsoFiles {
 
 $script:IsoInfo = @{}   # path|size|time -> what the image holds (filled in when an image is picked)
 function Get-IsoKey([string]$Path) {
-    try { $fi = New-Object IO.FileInfo $Path; return "$($fi.FullName)|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)" } catch { return $Path }
+    try { $fi = New-Object IO.FileInfo $Path; return "$($fi.FullName)|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)" } catch { return $Path }   # the file has gone: its path alone is the key
 }
 function Get-TypeText($Info) {
     if (-not $Info) { return '' }
@@ -2377,7 +2377,7 @@ function Update-UsbList {
 function Get-DiskSignature {
     <# A cheap fingerprint of the disks and drive letters, to notice a stick going in or out. #>
     if ($env:BUM_FAKE_DISKS) { return 'fake' }
-    $c = try { [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\disk\Enum' -Name Count -ErrorAction Stop).Count } catch { '?' }
+    $c = try { [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\disk\Enum' -Name Count -ErrorAction Stop).Count } catch { '?' }   # no disk count: the drive letters still show a change
     return "$c|$([Environment]::GetLogicalDrives() -join '')"
 }
 
@@ -2431,10 +2431,10 @@ function Update-Worker {
     $ui = $script:UI
     $st = $null
     if (Test-Path -LiteralPath $w.StatusPath) {
-        try { $st = Read-StatusFile $w.StatusPath | ConvertFrom-Json } catch { $st = $null }
+        try { $st = Read-StatusFile $w.StatusPath | ConvertFrom-Json } catch { $st = $null }   # the status file is being written: read again on the next tick
     }
     if ($st -and -not $st.Done) { $ui.WorkBar.Value = [double]$st.Percent; $ui.TxtWork.Text = $st.Text; $ui.TxtWork.ToolTip = $st.Text; $ui.TxtWorkNote.Text = $st.Note; return }
-    $ended = try { $w.Process.HasExited } catch { $false }
+    $ended = try { $w.Process.HasExited } catch { $false }   # not ready to say yet: asked again on the next tick
     if (-not $st -and -not $ended) { return }
     # Finished (or the worker ended without saying why).
     $script:Worker = $null
