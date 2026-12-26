@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ## [1.02] - 2026-12-26
 ### Changed
 - Tidier code behind the scenes: each place where the app quietly steps past a small problem (such as a picture or setting it can't read) now says why. Nothing changes in how the app works.
+- Easier-to-see scrollbars in the light look: the scrollbar handle is now a darker shade, so it stands out from the window behind it. The dark look is unchanged.
 
 ## [1.01] - 2026-12-25
 
