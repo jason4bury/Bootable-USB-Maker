@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.03] - 2026-12-27
+
+### Changed
+- **Help** has a new look, like Download Queue Board's: buttons along the top for each topic (Getting started, Disc images, Options, Making the stick and More), a big title for the page, headings in the app's colour, and lists with bullets and numbers so the steps are easier to follow. The wording is the same, just grouped into pages.
+
 ## [1.02] - 2026-12-26
 ### Changed
 - Tidier code behind the scenes: each place where the app quietly steps past a small problem (such as a picture or setting it can't read) now says why. Nothing changes in how the app works.

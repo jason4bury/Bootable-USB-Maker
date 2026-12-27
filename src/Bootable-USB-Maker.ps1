@@ -51,7 +51,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Bootable USB Maker v<version>".
 $script:AppName     = 'Bootable USB Maker'
-$script:AppVersion  = '1.02'
+$script:AppVersion  = '1.03'
 $script:Description = 'PowerShell/WPF tool for making bootable USB sticks from ISO disc images'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Bootable-USB-Maker'
@@ -1452,80 +1452,150 @@ function Show-About {
 #  Help
 # ---------------------------------------------------------------------------
 $script:HelpText = @'
-WHAT IT DOES
+=== Getting started
+## What it does
 Bootable USB Maker turns a disc image (an .iso file) into a USB stick a PC can start from: a Windows installer, a Linux live or install image, or a rescue disc. Pick the image on the left, the stick on the right, and press Make USB stick.
-
-1  DISC IMAGE
+## 1. Disc image
 The list shows every .iso file in your disc-image folder and the folders inside it, with its size and what it is. Choose the folder in Settings (the first time, the list offers a Choose folder button).
-Tabs, like ISO Library: each folder in your disc-image folder has a tab of its own (a Linux folder gives a Linux tab, with the folders inside it included), and All shows every tab. Inside a tab, each folder under the tab's folder gets a heading (the Linux tab shows Arch, Ubuntu and so on), with any images straight in the tab's folder first. Images straight in your disc-image folder are under that folder's own name, and ones picked with Browse under Picked with Browse. The app remembers the tab you last used.
-Type in the search box to find one: the search looks in every tab, by name or folder. Or press Browse to pick an .iso from anywhere else.
-To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start. Settings shows the ones taken off and puts them back (Browse to one puts it back too): pick one and press Put back on the list, or press Put them all back, then Save.
-To see where a disc image is, right-click it and choose Show the file in its folder: Explorer opens with the file picked.
-When you pick one, the app opens it read only for a moment to see what it is:
-Windows installer: has sources\install.wim (or .esd). Starts UEFI PCs, and older BIOS PCs too with the MBR choice.
-Starts UEFI PCs: has an EFI\BOOT folder, like nearly all Linux images. Copying its files makes a stick that starts UEFI PCs.
-Older PCs only (BIOS): copying its files won't make a stick that starts. If it's a hybrid image, write it as a raw disk image instead.
-Can be written as a raw disk image: the image starts with a partition table (a hybrid image), so it can be written byte for byte.
-
-2  USB STICK
+## 2. USB stick
 Only USB sticks and USB drives that Windows treats as removable or external are listed. A drive inside the PC, the drive Windows runs from, a drive with the page file on it and (unless Settings allows them) USB drives bigger than 256 GB are never listed: the grey line under the list says how many were left out and why. The list updates by itself when you plug a stick in or take it out; Refresh (F5) looks again.
+## 3. Options and 4. Make it
+Pick the options (see the Options page), then press Make USB stick (see the Making the stick page).
 
-3  OPTIONS
-Starts on: UEFI PCs (GPT) suits nearly every PC from 2012 on. Older PCs too (MBR) starts old BIOS PCs as well as UEFI ones.
-File system: FAT32 starts every UEFI PC. A Windows install.wim bigger than 4 GB is split into install.swm parts with Windows' own DISM, so it fits; Windows Setup reads the parts by itself. NTFS holds files of any size, but most UEFI PCs can't start from an NTFS stick (only older BIOS PCs with MBR, or PCs with UEFI:NTFS), so keep FAT32 unless the app tells you otherwise.
-Name on the stick: what Explorer calls the stick. FAT32 names are 11 capital letters at most.
-Windows 11 extras (Windows images only): Skip the TPM, Secure Boot and memory checks lets Windows 11 install on older PCs. Allow a local account lets you set Windows up without a Microsoft account. Both go in an autounattend.xml on the stick; Setup still asks every usual question. Microsoft can change Setup so these stop working.
-Write as a raw disk image (dd mode): for hybrid images only. The image is written byte for byte; the partition, file system and name choices don't apply. Many Linux images start both BIOS and UEFI PCs this way. Windows then sees only a small part of the stick; make it again (or use Disk Management) to get the whole stick back.
-Check the stick afterwards: reads every file back from the stick and compares it with the image. It takes a few minutes longer and catches a failing stick.
+=== Disc images
+## Tabs
+Like ISO Library: each folder in your disc-image folder has a tab of its own (a Linux folder gives a Linux tab, with the folders inside it included), and All shows every tab.
+- Inside a tab, each folder under the tab's folder gets a heading (the Linux tab shows Arch, Ubuntu and so on), with any images straight in the tab's folder first.
+- Images straight in your disc-image folder are under that folder's own name, and ones picked with Browse under Picked with Browse.
+- The app remembers the tab you last used.
+## Finding one
+- Type in the search box to find one: the search looks in every tab, by name or folder.
+- Or press Browse to pick an .iso from anywhere else.
+- To see where a disc image is, right-click it and choose Show the file in its folder: Explorer opens with the file picked.
+## Taking one off the list
+To take a disc image off the list, right-click it and choose Remove from list, press Remove from list under the list, or pick it and press Delete. Only the list entry goes: the file isn't deleted or moved, and it stays off the list after F5 and the next start.
+Settings shows the ones taken off and puts them back (Browse to one puts it back too): pick one and press Put back on the list, or press Put them all back, then Save.
+## What kind it is
+When you pick one, the app opens it read only for a moment to see what it is:
+- Windows installer: has sources\install.wim (or .esd). Starts UEFI PCs, and older BIOS PCs too with the MBR choice.
+- Starts UEFI PCs: has an EFI\BOOT folder, like nearly all Linux images. Copying its files makes a stick that starts UEFI PCs.
+- Older PCs only (BIOS): copying its files won't make a stick that starts. If it's a hybrid image, write it as a raw disk image instead.
+- Can be written as a raw disk image: the image starts with a partition table (a hybrid image), so it can be written byte for byte.
 
-MAKING THE STICK
-Press Make USB stick (Ctrl+M). The app names the stick and asks you to type its drive letter, so the wrong stick is never wiped by mistake. Windows then asks for admin once (wiping a stick needs it). The elevated part looks at the stick again before it wipes anything, and stops if it isn't a USB stick that may be wiped. Cancel stops it part-way; the stick is then only partly made, so make it again before you use it. When it's done, press Eject the stick to make it safe to take out.
+=== Options
+## Starts on
+- UEFI PCs (GPT) suits nearly every PC from 2012 on.
+- Older PCs too (MBR) starts old BIOS PCs as well as UEFI ones.
+## File system
+- FAT32 starts every UEFI PC. A Windows install.wim bigger than 4 GB is split into install.swm parts with Windows' own DISM, so it fits; Windows Setup reads the parts by itself.
+- NTFS holds files of any size, but most UEFI PCs can't start from an NTFS stick (only older BIOS PCs with MBR, or PCs with UEFI:NTFS), so keep FAT32 unless the app tells you otherwise.
+## Name on the stick
+What Explorer calls the stick. FAT32 names are 11 capital letters at most.
+## Windows 11 extras (Windows images only)
+- Skip the TPM, Secure Boot and memory checks lets Windows 11 install on older PCs.
+- Allow a local account lets you set Windows up without a Microsoft account.
+Both go in an autounattend.xml on the stick; Setup still asks every usual question. Microsoft can change Setup so these stop working.
+## Write as a raw disk image (dd mode)
+For hybrid images only. The image is written byte for byte; the partition, file system and name choices don't apply. Many Linux images start both BIOS and UEFI PCs this way. Windows then sees only a small part of the stick; make it again (or use Disk Management) to get the whole stick back.
+## Check the stick afterwards
+Reads every file back from the stick and compares it with the image. It takes a few minutes longer and catches a failing stick.
 
-STARTING A PC FROM THE STICK
+=== Making the stick
+## Making it
+1. Press Make USB stick (Ctrl+M).
+2. The app names the stick and asks you to type its drive letter, so the wrong stick is never wiped by mistake.
+3. Windows then asks for admin once (wiping a stick needs it). The elevated part looks at the stick again before it wipes anything, and stops if it isn't a USB stick that may be wiped.
+4. When it's done, press Eject the stick to make it safe to take out.
+Cancel stops it part-way; the stick is then only partly made, so make it again before you use it.
+## Starting a PC from the stick
 Plug the stick in and switch the PC on, pressing its boot menu key (often F12, F11, F9, F8 or Esc). Choose the USB stick, which may say UEFI. Windows and many Linux images start with Secure Boot on.
 
-KEYS
-Ctrl+M   make the stick
-F5       look for disc images and USB sticks again
-Ctrl+F   search the disc images
-Delete   take the picked disc image off the list (the file stays)
-F1       this help
-
-WHERE YOUR SETTINGS ARE KEPT
+=== More
+## Keys
+- Ctrl+M: make the stick.
+- F5: look for disc images and USB sticks again.
+- Ctrl+F: search the disc images.
+- Delete: take the picked disc image off the list (the file stays).
+- F1: this help.
+## Where your settings are kept
 On this PC in %APPDATA%\Bootable USB Maker: settings.json (your disc-image folder, choices and the disc images taken off the list) and a logs folder with a log for each day, which says what was wiped and written. About shows the full path, and Open the logs folder in Settings opens it. Nothing is sent anywhere.
 '@
 
 function Show-Help {
+    <# Help, one page per topic (buttons along the top). -Topic opens a page, such as More. #>
+    param([string]$Topic = 'Getting started', $Owner = $script:Window)
     $x = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="860" Height="1180" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        FontFamily="Segoe UI" FontSize="13.5" Background="{Card}" Foreground="{Ink}">
+        Width="1100" Height="880" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        FontFamily="Segoe UI" FontSize="14.5" Background="{Card}" Foreground="{Ink}">
   <Window.Resources>
 STYLES
   </Window.Resources>
-  <DockPanel Margin="22,18,22,16">
+  <DockPanel Margin="24,18,24,16">
+    <WrapPanel x:Name="HelpTabs" DockPanel.Dock="Top" Margin="0,0,0,14"/>
     <Button x:Name="HelpClose" DockPanel.Dock="Bottom" Content="Close" HorizontalAlignment="Right" MinWidth="80" Margin="0,14,0,0" IsCancel="True" IsDefault="True"/>
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock x:Name="HelpText" TextWrapping="Wrap" LineHeight="21" Margin="0,0,10,0"/></ScrollViewer>
+    <Border BorderBrush="{Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+      <ScrollViewer x:Name="HelpScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="HelpHost" Margin="0,0,14,0" MaxWidth="880" HorizontalAlignment="Left"/></ScrollViewer>
+    </Border>
   </DockPanel>
 </Window>
 '@
-    $w = New-XamlWindow $x $script:Window
-    $w.Height = [Math]::Min($w.Height, [Windows.SystemParameters]::WorkArea.Height - 20)
+    $w = New-XamlWindow $x $Owner
     $w.Title = "$script:AppName Help"
-    $tb = $w.FindName('HelpText')
+    $pages = [ordered]@{}
+    $name = ''
     foreach ($line in ($script:HelpText -split "`r?`n")) {
-        if ($tb.Inlines.Count) { $tb.Inlines.Add((New-Object Windows.Documents.LineBreak)) }
-        $run = New-Object Windows.Documents.Run $line
-        if ($line -cmatch '^[A-Z0-9][A-Z0-9 \-,?]+$') { $run.FontWeight = 'SemiBold'; $run.Foreground = Get-Brush 'Accent' }
-        elseif ($line -match '^([^:]{3,60}):\s') {
-            $run.Text = $line.Substring($Matches[1].Length)
-            $head = New-Object Windows.Documents.Run $Matches[1]; $head.FontWeight = 'SemiBold'
-            $tb.Inlines.Add($head)
-        }
-        $tb.Inlines.Add($run)
+        if ($line -match '^=== (.+)$') { $name = $Matches[1]; $pages[$name] = New-Object System.Collections.Generic.List[string]; continue }
+        if ($name) { $pages[$name].Add($line) }
     }
+    $state = @{ Window = $w; Pages = $pages; Host = $w.FindName('HelpHost'); Scroll = $w.FindName('HelpScroll'); Tabs = $w.FindName('HelpTabs'); Buttons = @{} }
+    $state.Show = {
+        param($st, [string]$Page)
+        $hostPanel = $st.Host
+        $hostPanel.Children.Clear()
+        foreach ($k in $st.Buttons.Keys) {
+            $b = $st.Buttons[$k]
+            if ($k -eq $Page) { $b.Style = $st.Window.FindResource('Accent') } else { $b.ClearValue([Windows.FrameworkElement]::StyleProperty) }
+        }
+        $title = New-Object Windows.Controls.TextBlock
+        $title.Text = $Page; $title.FontSize = 22; $title.FontWeight = 'SemiBold'; $title.Margin = '0,0,0,4'
+        [void]$hostPanel.Children.Add($title)
+        foreach ($line in $st.Pages[$Page]) {
+            if (-not $line.Trim()) { continue }
+            $tb = New-Object Windows.Controls.TextBlock
+            $tb.TextWrapping = 'Wrap'; $tb.LineHeight = 22
+            if ($line -match '^## (.+)$') {
+                $tb.Text = $Matches[1]; $tb.FontWeight = 'SemiBold'; $tb.FontSize = 16; $tb.Foreground = Get-Brush 'Accent'; $tb.Margin = '0,16,0,6'
+                [void]$hostPanel.Children.Add($tb); continue
+            }
+            $mark = ''
+            if ($line -match '^(\d+)\. (.+)$') { $mark = "$($Matches[1])."; $line = $Matches[2] }
+            elseif ($line -match '^- (.+)$') { $mark = [string][char]0x2022; $line = $Matches[1] }
+            if ($mark) {
+                $row = New-Object Windows.Controls.DockPanel
+                $row.Margin = '6,2,0,4'
+                $m = New-Object Windows.Controls.TextBlock
+                $m.Text = $mark; $m.Width = 26; $m.Foreground = Get-Brush 'Accent'; $m.FontWeight = 'SemiBold'; $m.LineHeight = 22
+                [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+                $tb.Text = $line
+                [void]$row.Children.Add($m); [void]$row.Children.Add($tb)
+                [void]$hostPanel.Children.Add($row); continue
+            }
+            $tb.Text = $line; $tb.Margin = '0,0,0,6'
+            [void]$hostPanel.Children.Add($tb)
+        }
+        $st.Scroll.ScrollToTop()
+    }
+    foreach ($p in $pages.Keys) {
+        $b = New-Object Windows.Controls.Button
+        $b.Content = $p; $b.Margin = '0,0,8,8'; $b.MinWidth = 90; $b.Tag = @{ St = $state; Page = $p }
+        $b.Add_Click({ & $this.Tag.St.Show $this.Tag.St $this.Tag.Page })
+        $state.Buttons[$p] = $b
+        [void]$state.Tabs.Children.Add($b)
+    }
+    if (-not $pages.Contains($Topic)) { $Topic = @($pages.Keys)[0] }
+    & $state.Show $state $Topic
     $w.FindName('HelpClose').Add_Click({ [Windows.Window]::GetWindow($this).Close() })
-    $script:HelpWindow = $w
     [void]$w.ShowDialog()
 }
 
