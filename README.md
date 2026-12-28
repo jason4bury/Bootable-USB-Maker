@@ -39,7 +39,7 @@ Bootable USB Maker is a PowerShell/WPF tool that turns a disc image (an `.iso` f
 
 ## 📦 Installation
 
-1. Download `Bootable-USB-Maker-v1.02.zip` from the [latest release](../../releases/latest) and unzip it wherever you like to keep it.
+1. Download `Bootable-USB-Maker-v1.03.zip` from the [latest release](../../releases/latest) and unzip it wherever you like to keep it.
 2. Double-click **Bootable USB Maker.cmd** in the unzipped folder. It makes a **Bootable USB Maker** shortcut there and in the Start menu, and starts the tool. From then on, use the shortcut, the Start menu or a pinned taskbar button.
 
 Nothing is installed and no Windows settings are changed. The shortcut runs the script with PowerShell's execution policy bypassed for that run only.
